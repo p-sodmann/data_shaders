@@ -196,6 +196,30 @@ to `$REGISTRY` (default `ghcr.io/p-sodmann`). A `v*` tag does the same in CI
 ([release.yml](../.github/workflows/release.yml)). The web image's build stage runs on the
 build machine's own platform, since its output doesn't depend on the CPU.
 
+### Following main
+
+Every green push to `main` also publishes `mars-web`, `mars-gateway` and `mars-agent` as
+`:edge` and `:sha-<commit>` ([check.yml](../.github/workflows/check.yml), job `edge`). To run a
+host on main, keep the checked-in files as they are and put the image override, plus anything
+else local (reverse-proxy labels, networks), in a `compose.local.yaml` next to each file; git
+ignores it:
+
+```yaml
+# deploy/compose.local.yaml
+services:
+  mars: { image: ghcr.io/p-sodmann/mars-web:edge }
+  mars-gateway: { image: ghcr.io/p-sodmann/mars-gateway:edge }
+```
+
+```sh
+docker compose -f deploy/compose.prod.yaml -f deploy/compose.local.yaml up -d
+```
+
+(`agent/compose.local.yaml` likewise, with `mars-agent: { image: …mars-agent:edge }`.)
+[Watchtower](https://github.com/nicholas-fedor/watchtower) then pulls the new `:edge` and
+recreates the containers on its schedule. It updates images only: the checkout's
+`prometheus.yml` and recording rules change with `git pull`, followed by a Prometheus reload.
+
 ## Files
 
 - [compose.yaml](compose.yaml), [compose.prod.yaml](compose.prod.yaml): the services above.
