@@ -211,6 +211,9 @@ class Docker:
         self._containers: list[Container] = []
         self._cpu_prev: dict[str, tuple[float, float]] = {}  # id → (container ns, wall s)
         self._digests: dict[str, tuple[str | None, float]] = {}  # ref → (digest, checked at)
+        # ref → the local RepoDigests the last answer was compared with: a pull changes them,
+        # and the cached answer then says nothing about the new image until checked again
+        self._checked_against: dict[str, tuple[str, ...]] = {}
         self._next_check: dict[str, float] = {}  # ref → when to ask its registry again
         self._budget = 0  # registry checks left in this refresh
         self.error: str | None = None
@@ -251,16 +254,24 @@ class Docker:
         if tag is None or not repo_digests:
             return None  # pinned by digest, or built here: nothing to compare with
         now = self._clock()
+        local = tuple(sorted(repo_digests))
+        pulled = ref in self._checked_against and self._checked_against[ref] != local
+        if pulled:
+            self._next_check[ref] = 0  # a new image here: ask again now
         if now >= self._next_check.get(ref, 0) and self._budget > 0:
             self._budget -= 1
             try:
                 self._digests[ref] = (self.registry.digest(host, repo, tag), now)
+                self._checked_against[ref] = local
                 self._next_check[ref] = now + self.registry_every
             except Exception:
                 self._next_check[ref] = now + min(self.registry_every, self.RETRY_AFTER)
         digest, checked = self._digests.get(ref, (None, 0.0))
-        # an answer older than two intervals (its registry failing since) no longer counts
+        # an answer older than two intervals (its registry failing since) no longer counts,
+        # nor one about the image this host had before a pull
         if not digest or now - checked >= 2 * self.registry_every:
+            return None
+        if self._checked_against.get(ref) != local:
             return None
         return int(any(d.endswith("@" + digest) for d in repo_digests))
 

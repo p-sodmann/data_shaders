@@ -292,3 +292,25 @@ def test_body_without_docker_is_unchanged(tmp_path):
     assert body(Host(), "pi", d).startswith(plain) and "mars_container_info" in body(
         Host(), "pi", d
     )
+
+
+def test_a_pull_asks_the_registry_again():
+    clock = Clock()
+    r = routes()
+    registry = FakeRegistry({"library/redis": "sha256:idx-redis2"})
+    d = Docker(FakeEngine(r), registry, clock=clock)
+    broker = lambda: {c.name: c for c in d.refresh()}["paperless-broker-1"]  # noqa: E731
+    assert broker().current["registry"] == 0  # newer upstream
+    calls = len(registry.calls)
+    clock.t += 60
+    broker()
+    assert len(registry.calls) == calls  # cached for the interval
+    # Watchtower pulls the new image: the old answer no longer applies, and it asks again
+    r["/images/redis%3A8/json"] = {"Id": NEW, "RepoDigests": ["redis@sha256:idx-redis2"]}
+    clock.t += 60
+    assert broker().current["registry"] == 1
+    assert len(registry.calls) == calls + 1
+    # if the budget is spent elsewhere this refresh, the answer is unknown rather than stale
+    r["/images/redis%3A8/json"] = {"Id": NEW, "RepoDigests": ["redis@sha256:idx-redis3"]}
+    d.REGISTRY_PER_REFRESH = 0
+    assert "registry" not in broker().current

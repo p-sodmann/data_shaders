@@ -38,7 +38,8 @@ Two checks, each reported separately:
   for one, compared with the image's `RepoDigests`. Docker Hub doesn't count `HEAD` requests as
   pulls. Images without a registry digest (built locally) or pinned by digest are left out:
   unknown, not outdated. A failed check keeps the last answer for one more interval, then drops
-  it.
+  it. A pull changes the image's `RepoDigests`: the cached answer then no longer
+  counts, and the registry is asked again on the next refresh.
 
 ### Metrics
 
