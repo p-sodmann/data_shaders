@@ -13,6 +13,19 @@ if the prod compose tag or this file don't follow it. The format follows
 
 ### Added
 
+- **Systems on the server** ([ADR-0012](docs/adr/0012-systems-database.md)): mars-gateway keeps
+  the systems a display shows, and its keys, in SQLite (`/data/mars.db`; `keys.json` is imported
+  once). Every display of a server shows the same systems, and nothing a browser saved
+  overrides them.
+  - **Page 1 is always the overview**, and a system's pages follow as 2…n. Displays start on it.
+  - **Add system** on the overview: a name and a preset (**Linux host**, **Fleet**, **Service**,
+    **Demo**). Push presets make their key, with the system id as station, and show the host's
+    `.env` lines.
+  - A system's pages come from its preset until edited; **Preset pages** goes back.
+  - Displays poll `/api/systems` with an ETag; concurrent edits get a `409` and a reload, not a
+    lost write.
+  - `mars-gateway import <file.json>` and the overview's import turn old documents into systems.
+
 - **Systems** ([ADR-0011](docs/adr/0011-systems.md)): one display can carry several config
   documents, such as a Pi fleet and a 3D printer, each with its own pages, Prometheus URL, undo
   history and remembered page.

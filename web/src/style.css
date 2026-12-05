@@ -939,3 +939,12 @@ body.idle, body.idle * { cursor: none !important; }
 .systile-lamps { display: flex; gap: 2.4vmin; align-items: flex-end; }
 .systile-lamps .lampwrap { flex-direction: row; gap: 1vmin; padding: 0; }
 .systile-lamps .lamp { width: 1.8vmin; height: 1.8vmin; }
+
+/* the overview's Add system tile (ADR-0012): a plate inside a module */
+.systile-add { overflow: auto; }
+.add-body { display: flex; flex-direction: column; gap: 0.9vmin; padding: 0.4vmin 0.2vmin; min-height: 0; }
+.add-body .engraved { letter-spacing: 0.12em; text-transform: uppercase; line-height: 1.5; }
+.add-name { grid-template-columns: 8.5vmin minmax(0, 1fr); }
+.add-name .field { width: 100%; }
+.add-presets { flex-direction: row; flex-wrap: wrap; }
+.add-body .keyrow { flex-wrap: wrap; }

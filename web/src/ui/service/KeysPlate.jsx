@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ago, createKeysClient, keyProblem, keyStations, pushSetup } from '../../data/keys.js';
 import { Key } from '../device.jsx';
 import { Entry } from './controls.jsx';
+import { copy } from '../clipboard.js';
 
 // The keys plate (ADR-0010): the push keys mars-gateway knows, the clients
 // pushing with each, and a new key. A key belongs to one station: a host
@@ -34,21 +35,6 @@ function useKeys(client) {
     };
   }, [client, tick]);
   return [state, () => setTick((t) => t + 1)];
-}
-
-// the clipboard API needs a secure context, which a LAN display on http isn't
-async function copy(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const ta = Object.assign(document.createElement('textarea'), { value: text });
-    document.body.append(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    return ok;
-  }
 }
 
 export function KeysPlate({ doc }) {

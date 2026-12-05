@@ -7,10 +7,18 @@
   POST   /api/keys           {"name", "station"} → a new key, shown this once
   PATCH  /api/keys/<id>      {"station"} → change a display key’s station
   DELETE /api/keys/<id>      revoke a key
+  GET    /api/systems               the systems a display shows (ADR-0012), with an ETag
+  POST   /api/systems               {"name", "preset", "id"?, "key"?} → a system (+ its key's token)
+  PATCH  /api/systems/<id>          {"rev", "name"?, "preset"?, "settings"?, "stations"?, "pages"?}
+  PUT    /api/systems/order         {"ids": [...]}
+  DELETE /api/systems/<id>          a system and its keys
+  POST   /api/systems/import        {"document", "name"?} → a custom system from a cartridge
   GET    /healthz
 
-The display reaches /push and /api/keys through Caddy. /api/keys sits behind the display's
-auth (MARS_BASIC_AUTH); /push carries its own key.
+  mars-gateway import <file.json>   the same import from a shell, into --db
+
+The display reaches /push and /api/* through Caddy. /api/* sits behind the display's auth
+(MARS_BASIC_AUTH); /push carries its own key.
 
 Every option has an environment variable, so the container is configured with `-e` alone.
 """
@@ -24,6 +32,7 @@ import os
 import re
 import signal
 import socket
+import sqlite3
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
@@ -33,13 +42,18 @@ from prometheus_client.exposition import choose_encoder
 
 from ._version import __version__
 from .board import Board
+from .db import Database
 from .keys import KeyStore
+from .systems import Conflict, SystemStore
 
 INSTANCE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 MAX_BODY = 4 << 20
 
 
-def handler(keys: KeyStore, board: Board) -> type[BaseHTTPRequestHandler]:
+def handler(
+    keys: KeyStore, board: Board, systems: SystemStore | None = None
+) -> type[BaseHTTPRequestHandler]:
+    systems = systems or SystemStore(keys.db, keys)
     registry = CollectorRegistry(auto_describe=False)
     registry.register(board)
 
@@ -69,8 +83,95 @@ def handler(keys: KeyStore, board: Board) -> type[BaseHTTPRequestHandler]:
         def _path(self) -> str:
             return urlsplit(self.path).path.rstrip("/")
 
+        def _request(self):
+            """The JSON body, or None after answering with the error. JSON only: a cross-site
+            form can't send it without a CORS preflight, which this server never answers, so a
+            logged-in browser can't be made to change anything."""
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self._error(415, "send application/json")
+                return None
+            body = self._body()
+            if body is None:
+                return None
+            try:
+                req = json.loads(body)
+            except ValueError as e:
+                self._error(400, str(e))
+                return None
+            if not isinstance(req, dict):
+                self._error(400, "send a JSON object")
+                return None
+            return req
+
+        def _systems(self, method: str, path: str) -> None:
+            rest = path[len("/api/systems") :].lstrip("/")
+            if method == "GET" and not rest:
+                tag = systems.etag()
+                if self.headers.get("If-None-Match") == tag:
+                    self.send_response(304)
+                    self.send_header("ETag", tag)
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                body = json.dumps({"systems": systems.all()}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("ETag", tag)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if method == "DELETE" and rest and "/" not in rest:
+                revoked = systems.delete(rest)
+                if revoked is None:
+                    return self._error(404, "no such system")
+                for key_id in revoked:
+                    board.revoke(key_id)
+                return self._send(204)
+            if method not in ("POST", "PATCH", "PUT"):
+                return self._error(404, "not found")
+            req = self._request()
+            if req is None:
+                return
+            try:
+                if method == "POST" and not rest:
+                    system, token = systems.create(
+                        req.get("name"),
+                        req.get("preset"),
+                        req.get("id"),
+                        bool(req.get("key")),
+                        req.get("settings"),
+                        req.get("stations"),
+                        req.get("pages"),
+                    )
+                    out = {"system": system}
+                    if token:
+                        out["token"] = token
+                    return self._json(201, out)
+                if method == "POST" and rest == "import":
+                    return self._json(
+                        201,
+                        {"system": systems.import_document(req.get("document"), req.get("name"))},
+                    )
+                if method == "PUT" and rest == "order":
+                    return self._json(200, {"systems": systems.order(req.get("ids"))})
+                if method == "PATCH" and rest and "/" not in rest:
+                    changes = {k: v for k, v in req.items() if k != "rev"}
+                    system = systems.update(rest, req.get("rev"), changes)
+                    if system is None:
+                        return self._error(404, "no such system")
+                    return self._json(200, {"system": system})
+            except Conflict as e:
+                return self._json(409, {"error": "changed elsewhere", "system": e.current})
+            except (ValueError, TypeError) as e:
+                return self._error(400, str(e))
+            self._error(404, "not found")
+
         def do_GET(self):  # noqa: N802 (http.server's names)
             path = self._path()
+            if path == "/api/systems" or path.startswith("/api/systems/"):
+                return self._systems("GET", path)
             if path == "/metrics":
                 encoder, ctype = choose_encoder(self.headers.get("Accept", ""))
                 self._send(200, encoder(registry), ctype)
@@ -88,17 +189,14 @@ def handler(keys: KeyStore, board: Board) -> type[BaseHTTPRequestHandler]:
             path = self._path()
             if path.startswith("/push/"):
                 return self._push(unquote(path[len("/push/") :]))
+            if path == "/api/systems" or path.startswith("/api/systems/"):
+                return self._systems("POST", path)
             if path != "/api/keys":
                 return self._error(404, "not found")
-            # JSON only: a cross-site form can't send it without a CORS preflight, which this
-            # server never answers, so a logged-in browser can't be made to create a key.
-            if not self.headers.get("Content-Type", "").startswith("application/json"):
-                return self._error(415, "send application/json")
-            body = self._body()
-            if body is None:
+            req = self._request()
+            if req is None:
                 return
             try:
-                req = json.loads(body)
                 key, token = keys.create(str(req.get("name", "")), str(req.get("station", "")))
             except (ValueError, AttributeError) as e:
                 return self._error(400, str(e))
@@ -106,15 +204,14 @@ def handler(keys: KeyStore, board: Board) -> type[BaseHTTPRequestHandler]:
 
         def do_PATCH(self):  # noqa: N802
             path = self._path()
+            if path.startswith("/api/systems/"):
+                return self._systems("PATCH", path)
             if not path.startswith("/api/keys/"):
                 return self._error(404, "not found")
-            if not self.headers.get("Content-Type", "").startswith("application/json"):
-                return self._error(415, "send application/json")
-            body = self._body()
-            if body is None:
+            req = self._request()
+            if req is None:
                 return
             try:
-                req = json.loads(body)
                 key = board.update_station(
                     keys, path[len("/api/keys/") :], str(req.get("station", ""))
                 )
@@ -124,8 +221,16 @@ def handler(keys: KeyStore, board: Board) -> type[BaseHTTPRequestHandler]:
                 return self._error(404, "no such key, or one from MARS_PUSH_KEYS")
             self._json(200, {"key": {**key.public(), "clients": board.clients(key.id)}})
 
+        def do_PUT(self):  # noqa: N802
+            path = self._path()
+            if path.startswith("/api/systems/"):
+                return self._systems("PUT", path)
+            self._error(404, "not found")
+
         def do_DELETE(self):  # noqa: N802
             path = self._path()
+            if path.startswith("/api/systems/"):
+                return self._systems("DELETE", path)
             if not path.startswith("/api/keys/"):
                 return self._error(404, "not found")
             key_id = path[len("/api/keys/") :]
@@ -190,9 +295,14 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         "--port", type=int, default=int(env("MARS_GATEWAY_PORT", "9111")), help="MARS_GATEWAY_PORT"
     )
     p.add_argument(
+        "--db",
+        default=env("MARS_GATEWAY_DB", "/data/mars.db"),
+        help="the database of keys and systems (MARS_GATEWAY_DB)",
+    )
+    p.add_argument(
         "--keys",
         default=env("MARS_GATEWAY_KEYS", "/data/keys.json"),
-        help="file for the keys made on the display (MARS_GATEWAY_KEYS)",
+        help="keys.json from before the database, imported once if it exists (MARS_GATEWAY_KEYS)",
     )
     p.add_argument(
         "--ttl",
@@ -204,17 +314,43 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def import_main(argv: list[str]) -> int:
+    """`mars-gateway import <file.json> [--name NAME] [--db PATH]`: a cartridge as a system."""
+    p = argparse.ArgumentParser(prog="mars-gateway import", description=import_main.__doc__)
+    p.add_argument("file")
+    p.add_argument("--name", default=None, help="the system's name (default: from the document)")
+    p.add_argument("--db", default=os.environ.get("MARS_GATEWAY_DB", "/data/mars.db"))
+    args = p.parse_args(argv)
+    try:
+        with open(args.file) as f:
+            document = json.load(f)
+        db = Database(args.db)
+        system = SystemStore(db, KeyStore(db)).import_document(document, args.name)
+    except (OSError, ValueError) as e:
+        print(f"mars-gateway import: {e}", file=sys.stderr)
+        return 2
+    print(f"imported {args.file} as system {system['id']} ({system['name']})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["import"]:
+        return import_main(argv[1:])
     args = parse(argv)
     try:
-        keys = KeyStore(args.keys, os.environ.get("MARS_PUSH_KEYS", ""))
-    except ValueError as e:
+        db = Database(args.db)
+        imported = db.import_keys_json(args.keys)
+        keys = KeyStore(db, os.environ.get("MARS_PUSH_KEYS", ""))
+    except (ValueError, OSError, sqlite3.Error) as e:
         print(f"mars-gateway: {e}", file=sys.stderr)
         return 2
-    server = serve(args.host, args.port, handler(keys, Board(args.ttl)))
+    systems = SystemStore(db, keys)
+    server = serve(args.host, args.port, handler(keys, Board(args.ttl), systems))
     print(
-        f"mars-gateway {__version__}: {len(keys.all())} keys, "
-        f"port {server.server_address[1]}, keys in {args.keys}",
+        f"mars-gateway {__version__}: {len(keys.all())} keys"
+        f"{f' ({imported} imported from {args.keys})' if imported else ''}, "
+        f"{len(systems.all())} systems, port {server.server_address[1]}, database {args.db}",
         file=sys.stderr,
         flush=True,
     )

@@ -23,13 +23,17 @@ export function tilePlace(i, n) {
   return { '--gc': `${x + 1} / span ${w}`, '--gr': `${y + 1} / span ${h}`, '--h': h };
 }
 
-export function OverviewView({ systems, onOpen }) {
-  const shown = systems.slice(0, 16); // 4 × 4 is as many as the deck holds
+// `extra`: one more tile after the systems (adding a system, ADR-0012), as
+// (style) => element, placed on the grid like the others
+export function OverviewView({ systems, onOpen, extra = null }) {
+  const shown = systems.slice(0, extra ? 15 : 16); // 4 × 4 is as many as the deck holds
+  const n = shown.length + (extra ? 1 : 0);
   return (
     <main className="deck overview">
       {shown.map((s, i) => (
-        <SystemTile key={s.id} system={s} num={String(i + 1).padStart(2, '0')} style={tilePlace(i, shown.length)} onOpen={onOpen} />
+        <SystemTile key={s.id} system={s} num={String(i + 1).padStart(2, '0')} style={tilePlace(i, n)} onOpen={onOpen} />
       ))}
+      {extra && extra(tilePlace(shown.length, n))}
     </main>
   );
 }

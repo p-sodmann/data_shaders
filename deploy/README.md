@@ -74,8 +74,16 @@ To add a server:
    and **Add** puts it on the device (with its standard pages if you like). See
    [web/README.md](../web/README.md#stations-and-cartridges).
 
-The keys live in the `gateway-data` volume (their SHA-256 only). Keys can also come from the
-environment, `MARS_PUSH_KEYS='shop:<key> web:<key>'`; those can't be revoked from the display.
+For a Linux host (a Raspberry Pi, a NAS) it is shorter: on the overview press `E`, name the
+system, keep the **Linux host** preset and **Add system**. The key and the `agent/.env` lines are
+shown once; start the agent with them and the system's tile lights
+([ADR-0012](../docs/adr/0012-systems-database.md)).
+
+The keys and the systems live in `mars.db` in the `gateway-data` volume (key hashes only). Back
+it up with
+`docker compose -f deploy/compose.prod.yaml exec mars-gateway python -c "import sqlite3; sqlite3.connect('/data/mars.db').backup(sqlite3.connect('/data/mars-backup.db'))"`
+and copy `mars-backup.db` out of the volume. Keys can also come from the environment,
+`MARS_PUSH_KEYS='shop:<key> web:<key>'`; those can't be revoked from the display.
 
 Your files live in [site/](site/), which the prod file mounts:
 

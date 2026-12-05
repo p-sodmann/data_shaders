@@ -94,6 +94,10 @@ One JSON document (a "cartridge") describes the device. It is validated with **z
   They apply to the session only and are never written into the document. `page` is not a
   document field.
 
+- *(ADR-0012, 2026-12-05.)* On a MARS server the documents are generated from the systems in
+  the gateway's database, and the load order above applies only to a display without one (and
+  to `?config=` links). The document schema does not change.
+
 ## Consequences
 
 - The built-in default document is the regression baseline. Until step 07, it must reproduce

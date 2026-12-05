@@ -31,10 +31,25 @@ display's own address.
 | `GET /api/keys` | the keys (never their tokens) and the clients pushing with each | |
 | `POST /api/keys` | `{"name": "web hosts", "station": "web"}`, `Content-Type: application/json` | `201` `{key, token}` |
 | `DELETE /api/keys/<id>` | revoke; its clients read as down at once | `204`; `404` for an unknown key or one from `MARS_PUSH_KEYS` |
+| `GET /api/systems` | the systems every display shows ([ADR-0012](../docs/adr/0012-systems-database.md)), with an `ETag` | `200` `{systems}`; `304` for a matching `If-None-Match` |
+| `POST /api/systems` | `{"name": "Paperless", "preset": "linux-host", "key": true}`; `key` also makes its push key, whose station is the system id | `201` `{system, token?}` |
+| `PATCH /api/systems/<id>` | `{"rev": 3, "name"?, "preset"?, "settings"?, "stations"?, "pages"?}`; `pages: null` goes back to the preset's | `200` `{system}`; `409` `{system}` if `rev` is stale |
+| `PUT /api/systems/order` | `{"ids": ["nas", "paperless"]}` | `200` `{systems}` |
+| `DELETE /api/systems/<id>` | the system and its keys | `204` |
+| `POST /api/systems/import` | `{"document": {…cartridge…}, "name"?}`: a `custom` system | `201` `{system}` |
 | `GET /healthz` | | |
 
-Caddy forwards `/push/*` and `/api/keys*`. With `MARS_BASIC_AUTH` on, `/api/keys` asks for the
-password and `/push/*` doesn't (the key is its password).
+Caddy forwards `/push/*`, `/api/keys*` and `/api/systems*`. With `MARS_BASIC_AUTH` on, `/api/*`
+asks for the password and `/push/*` doesn't (the key is its password).
+
+The keys and systems live in one SQLite file, `/data/mars.db` (WAL mode). A `keys.json` from
+before it is imported on the first start and renamed `keys.json.imported`. Import a config
+document as a system from a shell:
+
+```bash
+docker compose -f deploy/compose.prod.yaml exec mars-gateway \
+  mars-gateway import /path/in/the/container/mars.json --name Paperless
+```
 
 Push by hand, for a test:
 
@@ -48,7 +63,8 @@ printf 'mars_info{version="test"} 1\n' | curl -X POST --data-binary @- \
 | Variable | Option | Default | |
 |---|---|---|---|
 | `MARS_PUSH_KEYS` | | – | keys from the environment, `<station>:<key>` pairs separated by spaces or commas (keys of 8+ characters); not revocable from the display |
-| `MARS_GATEWAY_KEYS` | `--keys` | `/data/keys.json` | where the keys made on the display are kept (their SHA-256 only) |
+| `MARS_GATEWAY_DB` | `--db` | `/data/mars.db` | the database: keys made on the display (their SHA-256 only) and the systems |
+| `MARS_GATEWAY_KEYS` | `--keys` | `/data/keys.json` | a `keys.json` from before the database, imported once if it exists |
 | `MARS_GATEWAY_TTL` | `--ttl` | `5` | seconds without a push before a client reads as down |
 | `MARS_GATEWAY_PORT` | `--port` | `9111` | |
 | `MARS_GATEWAY_HOST` | `--host` | every address | |

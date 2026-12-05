@@ -56,19 +56,20 @@ def scrape(board: Board) -> str:
 
 @pytest.fixture
 def keys(tmp_path):
-    return KeyStore(tmp_path / "keys.json", "fleet:demo-fleet-key")
+    return KeyStore(tmp_path / "mars.db", "fleet:demo-fleet-key")
 
 
 def test_keys_are_made_kept_and_revoked(tmp_path, keys):
     key, token = keys.create("web hosts", "web")
     assert token.startswith("mars_") and len(token) > 30
     assert keys.check(token) is key and keys.check(token + "x") is None
-    saved = (tmp_path / "keys.json").read_text()
-    assert token not in saved and key.hash in saved  # only the hash is written
-    again = KeyStore(tmp_path / "keys.json")
-    assert again.check(token).station == "web"
-    assert keys.revoke(key.id) is key and keys.check(token) is None
-    assert KeyStore(tmp_path / "keys.json").all() == []
+    keys.db.close()
+    saved = (tmp_path / "mars.db").read_bytes()  # closing checkpoints the WAL into it
+    assert token.encode() not in saved and key.hash.encode() in saved  # only the hash is written
+    keys = KeyStore(tmp_path / "mars.db")
+    assert keys.check(token).station == "web"
+    assert keys.revoke(key.id).id == key.id and keys.check(token) is None
+    assert KeyStore(tmp_path / "mars.db").all() == []
 
 
 def test_env_keys(keys):
@@ -283,7 +284,7 @@ def test_station_change_keeps_token_and_persists(keys):
     board.push(key, "host-1", AGENT, "text/plain")
     assert board.update_station(keys, key.id, "fleet-01") is key
     assert keys.check(token).station == "fleet-01"
-    assert KeyStore(keys.path).check(token).station == "fleet-01"
+    assert KeyStore(keys.db.path).check(token).station == "fleet-01"
     assert 'station="fleet"' not in scrape(board)
     board.push(key, "host-1", AGENT, "text/plain")
     assert 'station="fleet-01"' in scrape(board)

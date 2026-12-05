@@ -192,6 +192,11 @@ unlock lasts until the housing is closed again.
 
 ## The config document
 
+On a MARS server, the systems and their documents come from the gateway's database
+(`/api/systems`, see [Systems](#systems) below), and nothing this browser saved overrides them.
+What follows is a display **without** a server (`npm run dev` without the gateway, a static
+host, a `?config=` link).
+
 Stations and pages come from one JSON document ([ADR-0005](../docs/adr/0005-config-document.md),
 schema in [src/config/schema.js](src/config/schema.js)). The first of these wins:
 
@@ -228,6 +233,32 @@ __mars.stations()  __mars.stats()     // running stations, live GPU objects
 One display can carry several systems, such as a Pi fleet and a 3D printer
 ([ADR-0011](../docs/adr/0011-systems.md)). Each system is a whole config document with its own
 stations, pages, Prometheus URL, undo history and remembered page.
+
+**Page 1 is always the overview** ([ADR-0012](../docs/adr/0012-systems-database.md)): a display
+starts on it, key `1` returns to it, and a system's pages follow as 2…n. On the overview, the
+keys after `1` are the pages of the system shown last. `?page=<n>` opens the last system's page
+`n`, `?system=<id>` a system. A `?config=` link has no overview and numbers its pages from 1.
+
+### On a MARS server
+
+When the gateway answers `/api/systems`, the systems are the server's, the same on every
+display, and a change on one display reaches the others within 10 s.
+
+- **Adding.** Press `E` on the overview (or **New system** on the System plate) for the
+  **Add system** tile: a name and a preset. A preset fed by push makes its key too, whose
+  station is the system's id, and shows the two lines for the host's `agent/.env`. The tile
+  lights once the host pushes. An empty server always shows the tile, and offers this
+  browser's old layouts (`mars.config`, `mars.config#<id>`) for import.
+- **Presets** ([src/config/presets.js](src/config/presets.js)): **Linux host** (one machine
+  running mars-agent: the Fleet, Nodes, Signal and Almanac pages of
+  [linux-fleet.json](public/examples/linux-fleet.json)), **Fleet** (the same, several hosts on
+  one key), **Service** (mars-probe: the five standard pages) and **Demo** (simulated).
+- **Editing** a system's pages or stations stores them for that system; **Preset pages** on the
+  service panel goes back to the preset's. Undo lasts for the session. If another display
+  changed the system meanwhile, the save is refused and the display reloads it with a notice.
+- The System plate renames, moves (↑ ↓) and removes systems (removing also revokes its keys).
+
+### Without a server
 
 - **Switching.** The **System** plate in the header names the system on screen. Press it for
   the list: the overview first, then every system with its alarm lamp. `{` / `}` step through

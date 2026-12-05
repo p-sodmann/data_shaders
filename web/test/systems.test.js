@@ -147,15 +147,21 @@ describe('loading systems', () => {
 
 describe('the first view', () => {
   const systems = [{ id: 'main' }, { id: 'printer' }];
-  it('is ?system= when it names one, else the last one shown, else the first system', () => {
-    expect(initialView(systems, { search: '?system=overview', storage: memoryStorage() })).toBe(OVERVIEW);
+  it('is the overview, page 1, unless the address names a system or a page (ADR-0012)', () => {
+    const last = memoryStorage({ [ACTIVE_KEY]: 'printer' });
+    expect(initialView(systems, { storage: last })).toBe(OVERVIEW);
+    expect(initialView([{ id: 'main' }], { storage: memoryStorage({ [ACTIVE_KEY]: 'main' }) })).toBe(OVERVIEW);
     expect(initialView(systems, { search: '?system=printer', storage: memoryStorage() })).toBe('printer');
-    expect(initialView(systems, { search: '?system=gone', storage: memoryStorage({ [ACTIVE_KEY]: 'printer' }) })).toBe('printer');
-    expect(initialView(systems, { storage: memoryStorage({ [ACTIVE_KEY]: 'gone' }) })).toBe('main');
+    expect(initialView(systems, { search: '?system=overview', storage: last })).toBe(OVERVIEW);
+    expect(initialView(systems, { search: '?system=gone', storage: last })).toBe(OVERVIEW);
+    // ?page= is a system's page: the one shown last, else the first
+    expect(initialView(systems, { search: '?page=2', storage: last })).toBe('printer');
+    expect(initialView(systems, { search: '?page=2', storage: memoryStorage({ [ACTIVE_KEY]: 'gone' }) })).toBe('main');
+    expect(initialView([], { storage: last })).toBe(OVERVIEW);
   });
 
-  it("isn't a remembered overview on a display with one system", () => {
-    expect(initialView([{ id: 'main' }], { storage: memoryStorage({ [ACTIVE_KEY]: OVERVIEW }) })).toBe('main');
+  it('is the only system on a link, which has no overview', () => {
+    expect(initialView(systems, { storage: memoryStorage({ [ACTIVE_KEY]: OVERVIEW }), overview: false })).toBe('main');
   });
 });
 

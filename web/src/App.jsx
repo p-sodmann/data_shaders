@@ -5,6 +5,9 @@ import { EngineContext, Key, Module, Screen } from './ui/device.jsx';
 import { PageView, firstNumbers } from './ui/PageView.jsx';
 import { OverviewView } from './ui/OverviewView.jsx';
 import { SystemMenu } from './ui/SystemMenu.jsx';
+import { AddSystem } from './ui/AddSystem.jsx';
+import { presetName } from './config/presets.js';
+import { localDocuments } from './runtime.js';
 import { noStore, useAllStations, useDeviceAlerts, useWorstState } from './ui/hooks.js';
 import { ACTIVE_KEY, OVERVIEW, systemKeys, systemName } from './config/systems.js';
 import { Field } from './ui/service/controls.jsx';
@@ -26,12 +29,20 @@ const toggleFullscreen = () => {
 
 // The footer shows at most this many page keys: a window around the current
 // page, with a mark on the side where more are hidden. Keys 1–9 reach the
-// first nine pages, [ ] and ← → step through all of them.
+// first nine pages, [ ] and ← → step through all of them. With an overview
+// (ADR-0012) it is key and page 1, and a system's pages are 2…n.
 const PAGE_KEYS = 9;
-function pageWindow(pageNo, total) {
-  if (total <= PAGE_KEYS) return [0, total];
-  const start = Math.min(Math.max(0, pageNo - 1 - (PAGE_KEYS >> 1)), total - PAGE_KEYS);
-  return [start, start + PAGE_KEYS];
+function pageWindow(pageNo, total, size = PAGE_KEYS) {
+  if (total <= size) return [0, total];
+  const start = Math.min(Math.max(0, pageNo - 1 - (size >> 1)), total - size);
+  return [start, start + size];
+}
+
+// the pages of a system, following its document; none for no system
+const noPages = { subscribe: () => () => {}, getDoc: () => null };
+function usePages(system) {
+  const store = system?.docStore ?? noPages;
+  return useSyncExternalStore(store.subscribe, store.getDoc)?.pages ?? [];
 }
 
 // The stations the current page shows, in panel order. A page that binds none
@@ -53,6 +64,8 @@ function SystemView({ system, rack, device, shell }) {
   const pages = doc.pages;
   const first = useMemo(() => firstNumbers(pages), [pages]);
   const named = doc.stations.length > 1;
+  // key 1 is the overview, when there is one: the pages' keys start at 2
+  const offset = shell.overview ? 1 : 0;
 
   // The first station drives the clock and the time-base caption.
   const lead = list[0] ?? null;
@@ -90,7 +103,7 @@ function SystemView({ system, rack, device, shell }) {
   // a document edit may remove pages under us
   const pageNo = Math.min(Math.max(1, page), pages.length);
   const current = pages[pageNo - 1];
-  const [winStart, winEnd] = pageWindow(pageNo, pages.length);
+  const [winStart, winEnd] = pageWindow(pageNo, pages.length, PAGE_KEYS - offset);
   const onPage = useMemo(() => stationsOnPage(current, byId, list), [current, byId, list]);
   // only a simulated station can take a test incident
   const testable = useMemo(() => onPage.filter((s) => s.source.kind === 'SIMULATED'), [onPage]);
@@ -238,6 +251,13 @@ function SystemView({ system, rack, device, shell }) {
   };
 
   useEffect(() => {
+    // 1–9: the overview (key 1, if there is one) and the pages after it
+    const digit = (n) => {
+      if (!(n >= 1 && n <= 9)) return null;
+      if (shell.overview && n === 1) return actions.overview;
+      const page = n - (shell.overview ? 1 : 0);
+      return page <= live.current.pages.length ? () => actions.page(page) : null;
+    };
     const onKey = (e) => {
       if (e.target instanceof HTMLInputElement) return;
       const key = e.key.toLowerCase();
@@ -271,7 +291,7 @@ function SystemView({ system, rack, device, shell }) {
               o: actions.overview,
               '{': () => actions.system(-1),
               '}': () => actions.system(1),
-            }[key] ?? (/^[1-9]$/.test(e.key) && +e.key <= live.current.pages.length ? () => actions.page(+e.key) : null));
+            }[key] ?? digit(+e.key));
       if (fn) {
         e.preventDefault();
         fn();
@@ -292,7 +312,7 @@ function SystemView({ system, rack, device, shell }) {
       window.removeEventListener('pointermove', wake);
       clearTimeout(idle);
     };
-  }, [actions, docStore]);
+  }, [actions, docStore, shell]);
 
   // A cartridge file dropped on the open device goes to the stations plate's
   // import summary. Only files: the module bay's own drags carry text, and the
@@ -319,6 +339,7 @@ function SystemView({ system, rack, device, shell }) {
   const nodes = list.reduce((n, s) => n + s.store.hostCount, 0);
 
   const stationsCap = named ? `${doc.stations.length} stations` : doc.stations[0].name;
+  const kind = system.preset ? presetName(system.preset) : 'System';
   return (
     <div className="sysview" {...dropFile}>
       <Housing
@@ -326,13 +347,14 @@ function SystemView({ system, rack, device, shell }) {
           <SystemMenu
             rack={rack}
             active={system.id}
-            cap={`${system.name ? `System · ${stationsCap}` : 'Station'}${meta.origin === 'url-local' ? ' · local copy' : ''}`}
+            cap={`${system.name ? `${kind} · ${stationsCap}` : 'Station'}${meta.origin === 'url-local' ? ' · local copy' : ''}`}
             onOpen={shell.open}
+            onAdd={shell.addSystem}
             manage={editing}
           />
         }
         pageCap={`Page${cycle ? ` · auto ${cycle}s` : ''}`}
-        pageVal={`${String(pageNo).padStart(2, '0')} ${current.name.toUpperCase()}`}
+        pageVal={`${String(pageNo + offset).padStart(2, '0')} ${current.name.toUpperCase()}`}
         lamp={lamp}
         ext={ext}
         housing={housing}
@@ -351,7 +373,7 @@ function SystemView({ system, rack, device, shell }) {
                 named={named}
                 first={first[pageNo - 1]}
                 edit={edit}
-                notice={notice}
+                notice={notice ?? meta.notice}
                 onNotice={setNotice}
                 store={docStore}
                 stdOpen={stdOpen}
@@ -372,16 +394,21 @@ function SystemView({ system, rack, device, shell }) {
 
           <footer className="ft">
             <div className="keys">
+              {shell.overview && (
+                <Key k={1} onClick={actions.overview} active={false} className="overview-key">
+                  Overview
+                </Key>
+              )}
               {winStart > 0 && <button className="keymore" onClick={actions.prev} tabIndex={-1} aria-label={`${winStart} more pages`}>◂</button>}
               {pages.slice(winStart, winEnd).map((p, j) => {
                 const i = winStart + j;
                 return editing && renaming && pageNo === i + 1 ? (
                   <span key={p.id} className="key latch on renaming">
-                    <kbd>{i + 1}</kbd>
+                    <kbd>{i + 1 + offset}</kbd>
                     <Field value={p.name} maxLength={16} autoFocus onCommit={pageOps.rename} onCancel={() => setRenaming(false)} />
                   </span>
                 ) : (
-                  <Key key={p.id} k={i + 1} onClick={() => actions.page(i + 1)} active={pageNo === i + 1}>
+                  <Key key={p.id} k={i + 1 + offset} onClick={() => actions.page(i + 1)} active={pageNo === i + 1}>
                     {p.name}
                   </Key>
                 );
@@ -408,11 +435,15 @@ function SystemView({ system, rack, device, shell }) {
                   >
                     Std pages
                   </Key>
+                  {system.row?.pages && (
+                    <Key k="↺" onClick={() => system.resetPages().catch((e) => setNotice(e.message))} className="page-preset" title="Back to the pages of this system's preset">
+                      Preset pages
+                    </Key>
+                  )}
                 </>
               ) : (
                 <>
                   <Key k="A" onClick={actions.auto} active={!!cycle}>Auto</Key>
-                  {shell.count > 1 && <Key k="O" onClick={actions.overview}>Overview</Key>}
                   <span className="keysep" />
                   <Key k="F" onClick={actions.fullscreen}>Fullscreen</Key>
                   <Key k="T" onClick={actions.test} accent>
@@ -500,39 +531,53 @@ function useAnyAlerts(systems) {
   });
 }
 
-// The overview on screen (ADR-0011): every system's tile, the systems as keys
-// in the key row, and the housing over all of them. E opens the System plate's
-// management (add, rename, remove systems); pages are edited inside a system.
-function OverviewScreen({ rack, shell, canManage }) {
+// The overview on screen (ADR-0011): every system's tile and the housing over
+// all of them. It is page 1 (ADR-0012): the keys after it are the pages of the
+// system shown last, and a tile opens its system. E manages the systems: the
+// System plate renames, moves and removes them, and on a MARS server the
+// Add system tile makes new ones (on an empty server it is always there).
+function OverviewScreen({ rack, shell, canManage, adding, setAdding }) {
   const systems = useSyncExternalStore(rack.subscribe, rack.getSystems);
   const all = useAllStations(systems);
   const lamp = useWorstState(all);
   const ext = useAnyAlerts(systems);
   const [manage, setManage] = useState(false);
+  const lastSystem = systems.find((s) => s.id === shell.last) ?? null;
+  const lastPages = usePages(lastSystem);
+  const imports = useMemo(() => (rack.server && !systems.length ? localDocuments() : []), [rack.server, systems.length]);
   // the housing's tubes read every system's stations, whichever are there now
   const housing = useMemo(() => {
     const device = { get stations() { return rack.getSystems().flatMap((s) => s.manager.getSnapshot().list); } };
     return { status: HOUSING.status(device), clock: HOUSING.clock(device) };
   }, [rack]);
   const live = useRef(null);
-  live.current = { systems, canManage, last: shell.last };
+  live.current = { systems, canManage, last: shell.last, pages: lastPages.length, manage };
+  const showAdd = rack.server && canManage && (adding || !systems.length);
+  // E: the System plate's management and, on a server, the Add system tile, together
+  const toggleManage = useCallback(() => {
+    if (!live.current.canManage) return;
+    const next = !live.current.manage;
+    setManage(next);
+    setAdding(next);
+  }, [setAdding]);
 
   useEffect(() => {
     const onKey = (e) => {
       if (e.target instanceof HTMLInputElement) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const key = e.key.toLowerCase();
-      const { systems: list, canManage: may, last } = live.current;
+      const { last, pages } = live.current;
+      const n = +e.key;
       const fn =
         {
           f: toggleFullscreen,
           b: shell.toggleFinish,
-          e: () => may && setManage((m) => !m),
-          escape: () => setManage(false),
-          o: () => shell.open(last),
+          e: toggleManage,
+          escape: () => (setManage(false), setAdding(false)),
+          o: () => last && shell.open(last),
           '{': () => shell.step(-1),
           '}': () => shell.step(1),
-        }[key] ?? (/^[1-9]$/.test(e.key) && +e.key <= list.length ? () => shell.open(list[+e.key - 1].id) : null);
+        }[key] ?? (n >= 2 && n <= 9 && last && n - 1 <= pages ? () => shell.openPage(last, n - 1) : null);
       if (fn) {
         e.preventDefault();
         fn();
@@ -540,40 +585,71 @@ function OverviewScreen({ rack, shell, canManage }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shell]);
+  }, [shell, setAdding, toggleManage]);
 
-  const shown = systems.slice(0, PAGE_KEYS);
+  const shownPages = lastPages.slice(0, PAGE_KEYS - 1);
   return (
     <div className="sysview">
       <Housing
-        plate={<SystemMenu rack={rack} active={OVERVIEW} cap="System · all" onOpen={shell.open} manage={manage} openOnManage />}
+        plate={<SystemMenu rack={rack} active={OVERVIEW} cap="System · all" onOpen={shell.open} onAdd={() => setAdding(true)} manage={manage} openOnManage />}
         pageCap="Overview"
-        pageVal={`${systems.length} ${systems.length === 1 ? 'SYSTEM' : 'SYSTEMS'}`}
+        pageVal={`01 ${systems.length} ${systems.length === 1 ? 'SYSTEM' : 'SYSTEMS'}`}
         lamp={lamp}
         ext={ext}
         housing={housing}
         clockMeta={null}
       />
-      <OverviewView systems={systems} onOpen={shell.open} />
+      <OverviewView
+        systems={systems}
+        onOpen={shell.open}
+        extra={
+          showAdd
+            ? (style) => (
+                <AddSystem
+                  key="add"
+                  rack={rack}
+                  style={style}
+                  imports={imports}
+                  onStart={() => setAdding(true)}
+                  onAdded={(id) => {
+                    setAdding(false);
+                    setManage(false);
+                    shell.open(id);
+                  }}
+                  onClose={systems.length ? () => (setAdding(false), setManage(false)) : null}
+                />
+              )
+            : null
+        }
+      />
       <footer className="ft">
         <div className="keys">
-          {shown.map((s, i) => (
-            <Key key={s.id} k={i + 1} onClick={() => shell.open(s.id)}>
-              {systemName(s)}
+          <Key k={1} active className="overview-key">
+            Overview
+          </Key>
+          {shownPages.map((p, i) => (
+            <Key key={p.id} k={i + 2} onClick={() => shell.openPage(lastSystem.id, i + 1)}>
+              {p.name}
             </Key>
           ))}
-          {systems.length > shown.length && <span className="keymore">▸</span>}
+          {lastPages.length > shownPages.length && <span className="keymore">▸</span>}
           <span className="keysep" />
-          <Key k="O" onClick={() => shell.open(shell.last)}>Back</Key>
           <Key k="F" onClick={toggleFullscreen}>Fullscreen</Key>
           <Key k="B" onClick={shell.toggleFinish}>Finish</Key>
           <span className="keysep" />
-          <Key k="E" className="service-key" active={manage} onClick={() => canManage && setManage((m) => !m)} disabled={!canManage}>
+          <Key
+            k="E"
+            className="service-key"
+            active={manage}
+            onClick={toggleManage}
+            disabled={!canManage}
+          >
             {canManage ? 'Systems' : 'Locked'}
           </Key>
         </div>
         <div className="grille" />
         <div className="serial">
+          {lastSystem ? `${systemName(lastSystem)} · ` : ''}
           {systems.length} systems · {all.length} stations · SN 0001
         </div>
       </footer>
@@ -590,12 +666,19 @@ export default function App({ rack, device, view, handle }) {
   const [failure, setFailure] = useState(null);
   const [finish, setFinish] = useState(device.finish);
   const [active, setActive] = useState(view);
-  // the system the overview's O key goes back to
-  const [last, setLast] = useState(view === OVERVIEW ? systems[0].id : view);
-  // ?page= is for the first system shown; after that each system has its own
+  // the system the overview's O key goes back to, and whose pages follow it
+  const [last, setLast] = useState(() => {
+    if (view !== OVERVIEW) return view;
+    const stored = localStorage.getItem(ACTIVE_KEY);
+    return systems.some((s) => s.id === stored) ? stored : (systems[0]?.id ?? null);
+  });
+  // the overview's Add system tile, open (from the System plate's New system)
+  const [adding, setAdding] = useState(false);
+  // ?page= is for the first system shown; after that each system has its own.
+  // A page key on the overview opens its system on that page the same way.
   const urlPage = useRef(device.page);
-  // a removed system falls back to the first one
-  const system = active === OVERVIEW ? null : (systems.find((s) => s.id === active) ?? systems[0]);
+  // a removed system falls back to the first one, or the overview
+  const system = active === OVERVIEW ? null : (systems.find((s) => s.id === active) ?? systems[0] ?? null);
   const shown = system?.id ?? OVERVIEW;
 
   useEffect(() => {
@@ -612,22 +695,39 @@ export default function App({ rack, device, view, handle }) {
   }, []);
 
   useEffect(() => localStorage.setItem('mars.finish', finish), [finish]);
+  // the last system shown is remembered (the overview is always where a display starts)
   useEffect(() => {
-    localStorage.setItem(ACTIVE_KEY, shown);
     if (system) {
+      localStorage.setItem(ACTIVE_KEY, system.id);
       handle.active = system;
       setLast(system.id);
     }
-  }, [shown, system, handle]);
+  }, [system, handle]);
+  // a system removed (here or on another display) is no longer the last one
+  useEffect(() => {
+    if (last && !systems.some((s) => s.id === last)) setLast(systems[0]?.id ?? null);
+    if (!systems.length) handle.active = null;
+  }, [systems, last, handle]);
 
   const live = useRef(null);
   live.current = { systems, shown };
   const shell = useMemo(
     () => ({
       open: (id) => setActive(id),
+      // a system on one of its pages (1-based), from the overview's page keys
+      openPage(id, page) {
+        urlPage.current = page;
+        setActive(id);
+      },
+      // the overview with its Add system tile open (the System plate's New system)
+      addSystem() {
+        setAdding(true);
+        setActive(OVERVIEW);
+      },
       // step through the systems; from the overview, to the first or last
       step(dir) {
         const { systems: list, shown: at } = live.current;
+        if (!list.length) return;
         const i = list.findIndex((s) => s.id === at);
         const next = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
         setActive(list[next].id);
@@ -642,7 +742,7 @@ export default function App({ rack, device, view, handle }) {
     }),
     [],
   );
-  const viewShell = useMemo(() => ({ ...shell, count: systems.length, last }), [shell, systems.length, last]);
+  const viewShell = useMemo(() => ({ ...shell, count: systems.length, last, overview: !rack.fixed }), [shell, systems.length, last, rack.fixed]);
   const canManage = !rack.fixed && (!systems.some((s) => s.docStore.getDoc().device.locked) || new URLSearchParams(location.search).get('unlock') === '1');
 
   return (
@@ -653,7 +753,7 @@ export default function App({ rack, device, view, handle }) {
           {system ? (
             <SystemView key={system.id} system={system} rack={rack} device={device} shell={viewShell} />
           ) : (
-            <OverviewScreen rack={rack} shell={viewShell} canManage={canManage} />
+            <OverviewScreen rack={rack} shell={viewShell} canManage={canManage} adding={adding} setAdding={setAdding} />
           )}
           {failure && (
             <div className="failure">

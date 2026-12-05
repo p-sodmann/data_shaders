@@ -59,20 +59,33 @@ export function newSystemId(name, taken) {
   return id;
 }
 
-// the view to start on: ?system=<id|overview>, else the last one, else the first system
-export function initialView(systems, { search = '', storage = globalThis.localStorage } = {}) {
-  const valid = (v) => v === OVERVIEW || systems.some((s) => s.id === v);
-  const asked = new URLSearchParams(search).get('system');
-  if (asked && valid(asked)) return asked;
+// The view to start on. With an overview (any display but a link), that is
+// the overview, page 1, always (ADR-0012), unless the address asks for a
+// system (?system=<id>) or a page (?page=, then the system shown last).
+// Without one, the only system.
+export function initialView(systems, { search = '', storage = globalThis.localStorage, overview = true } = {}) {
+  if (!systems.length) return OVERVIEW;
+  if (!overview) return systems[0].id;
+  const q = new URLSearchParams(search);
+  const known = (v) => systems.some((s) => s.id === v);
+  const asked = q.get('system');
+  if (asked === OVERVIEW || known(asked)) return asked;
+  if (!q.has('page')) return OVERVIEW;
   let stored = null;
   try {
     stored = storage?.getItem(ACTIVE_KEY);
   } catch {
-    // no storage: start on the first system
+    // no storage: the first system
   }
-  if (stored && valid(stored) && (stored !== OVERVIEW || systems.length > 1)) return stored;
-  return systems[0].id;
+  return known(stored) ? stored : systems[0].id;
 }
+
+// Whether the address names one document (?config=, or the legacy station
+// parameters): a kiosk link shows that, and nothing else.
+export const fromLinkParams = (search) => {
+  const q = new URLSearchParams(search);
+  return q.has('config') || ['source', 'station', 'hosts', 'speed'].some((k) => q.has(k));
+};
 
 async function readIndex(fetchFn, url) {
   try {
@@ -90,9 +103,7 @@ async function readIndex(fetchFn, url) {
 // [{ id, name (null: unnamed), url?, loaded: loadDoc's result }], plus whether the list came
 // from a link (then it is fixed: no adding or removing).
 export async function loadSystems({ search = '', storage = globalThis.localStorage, fetch: fetchFn = globalThis.fetch } = {}) {
-  const q = new URLSearchParams(search);
-  const fromLink = q.has('config') || ['source', 'station', 'hosts', 'speed'].some((k) => q.has(k));
-  if (fromLink) {
+  if (fromLinkParams(search)) {
     const loaded = await loadDoc({ search, storage, fetch: fetchFn });
     return { systems: [{ id: MAIN_ID, name: null, loaded }], fixed: true, problems: [] };
   }

@@ -19,6 +19,11 @@ import { prepare, STORAGE_KEY, urlKey } from './load.js';
 // through them and are saved like any other change. The stacks are saved too,
 // under mars.undo@<key> next to the document they lead to, and come back after
 // a reload only if that document is still the one loaded.
+//
+// A system on a MARS server (ADR-0012) passes `persist` instead: changes go to
+// it (the systems API) after the same pause, nothing is written to
+// localStorage, and undo lasts for the session. replace() takes a document
+// that changed elsewhere (another display) without saving it back.
 
 const SAVE_DELAY = 500;
 const UNDO_DEPTH = 50;
@@ -47,19 +52,21 @@ function restoreHistory(storage, key, doc) {
   }
 }
 
-export function createDocStore({ doc, origin = 'default', key = STORAGE_KEY, storage = globalThis.localStorage, delay = SAVE_DELAY }) {
+export function createDocStore({ doc, origin = 'default', key = STORAGE_KEY, storage = globalThis.localStorage, delay = SAVE_DELAY, persist = null }) {
   let current = deepFreeze(prepare(doc));
   let readOnly = origin === 'url';
   let timer = null;
+  // a line for the service panel about a change from elsewhere, until the next edit
+  let notice = null;
   const listeners = new Set();
-  const saved = readOnly ? null : restoreHistory(storage, key, current);
+  const saved = readOnly || persist ? null : restoreHistory(storage, key, current);
   const past = saved?.past ?? [];
   const future = saved?.future ?? [];
   // where the document lives and what can be undone, as one snapshot that
   // changes identity only when one of them changes (useSyncExternalStore)
   let meta = null;
   const refreshMeta = () => {
-    meta = Object.freeze({ origin, readOnly, canUndo: past.length > 0, canRedo: future.length > 0 });
+    meta = Object.freeze({ origin, readOnly, canUndo: past.length > 0, canRedo: future.length > 0, notice });
   };
   refreshMeta();
 
@@ -84,6 +91,10 @@ export function createDocStore({ doc, origin = 'default', key = STORAGE_KEY, sto
   function write() {
     clearTimeout(timer);
     timer = null;
+    if (persist) {
+      persist(current);
+      return;
+    }
     try {
       storage?.setItem(key, JSON.stringify(current));
     } catch (e) {
@@ -104,6 +115,7 @@ export function createDocStore({ doc, origin = 'default', key = STORAGE_KEY, sto
   // make `doc` current, schedule the save and tell everyone
   function commit(doc) {
     current = doc;
+    notice = null;
     refreshMeta();
     if (!readOnly) {
       clearTimeout(timer);
@@ -150,6 +162,31 @@ export function createDocStore({ doc, origin = 'default', key = STORAGE_KEY, sto
     save() {
       readOnly = false;
       write();
+    },
+    // whether a change is waiting to be saved (a poll must not overwrite it)
+    get pending() {
+      return timer !== null;
+    },
+    // A document that changed elsewhere: it becomes current without being
+    // saved back, and the undo history (which led somewhere else) goes.
+    // Returns false, keeping the current one, if it doesn't validate.
+    replace(next, message = null) {
+      let doc;
+      try {
+        doc = deepFreeze(prepare(next));
+      } catch (e) {
+        console.warn(`[MARS] update from the server refused: ${e.message}`);
+        return false;
+      }
+      clearTimeout(timer);
+      timer = null;
+      past.length = 0;
+      future.length = 0;
+      current = doc;
+      notice = message;
+      refreshMeta();
+      listeners.forEach((fn) => fn());
+      return true;
     },
     // Forget this display's copy of a ?config= document, and its history; the
     // caller reloads, and the link's own document comes back.

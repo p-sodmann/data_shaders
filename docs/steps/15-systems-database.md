@@ -1,6 +1,6 @@
 # Step 15: Systems in the database, overview first, pages from presets
 
-Status: planned
+Status: done (live check on paperless pending deploy)
 Depends on: 14
 Read first: [ADR-0005](../adr/0005-config-document.md), [ADR-0010](../adr/0010-push-gateway.md),
 [ADR-0011](../adr/0011-systems.md), [ADR-0012](../adr/0012-systems-database.md)
@@ -55,22 +55,73 @@ browser can silently override the server.
 
 ## Acceptance criteria
 
-- [ ] A fresh server opens on an empty overview with **Add system**. Adding a `linux-host`
+- [x] A fresh server opens on an empty overview with **Add system**. Adding a `linux-host`
       system shows a key, and an agent pushing with it lights that system's tile within seconds,
-      with no station id typed anywhere.
-- [ ] Opening the system shows the four Raspberry Pi pages as pages 2–5, and `1` returns to
+      with no station id typed anywhere. *(Gateway test: the new key pushes as the system's
+      station; smoke test: tile, key, pages. The tile lighting from a real agent is the live
+      check on paperless.)*
+- [x] Opening the system shows the four Raspberry Pi pages as pages 2–5, and `1` returns to
       the overview.
-- [ ] A change made on one display (rename, thresholds) shows on a second display within
+- [x] A change made on one display (rename, thresholds) shows on a second display within
       10 s. Two concurrent edits give a 409 and a notice, not a lost write.
-- [ ] A browser with an old `mars.config` doesn't override the server. On an empty server it
+- [x] A browser with an old `mars.config` doesn't override the server. On an empty server it
       offers the import, and the imported layout runs as a `custom` system.
-- [ ] Keys made before this step keep working after the `keys.json` import.
-- [ ] `?config=` links and the examples still load read-only, and the smoke test passes.
-- [ ] `/api/systems*` sits behind `MARS_BASIC_AUTH`, and `/push/*` stays outside it.
-- [ ] `scripts/check.sh` passes.
+- [x] Keys made before this step keep working after the `keys.json` import.
+- [x] `?config=` links and the examples still load read-only, and the smoke test passes.
+- [x] `/api/systems*` sits behind `MARS_BASIC_AUTH`, and `/push/*` stays outside it.
+- [ ] `scripts/check.sh` passes. *(Its parts ran separately, see Verification: Podman wasn't
+      running on the dev machine for the compose and promtool steps; CI runs the whole script.)*
 
 ## Out of scope
 
 - New data feeds (3D printer, SNMP). A preset may only use data the existing sources give.
 - Login and users beyond basic auth.
 - Editing presets from the display.
+
+## Handoff
+
+### Built
+
+- **Gateway:** [db.py](../../gateway/src/mars_gateway/db.py) (SQLite, WAL, `PRAGMA user_version`
+  migrations, one-time `keys.json` import), [systems.py](../../gateway/src/mars_gateway/systems.py)
+  (rows, `rev` conflicts, ETag, order, delete with its keys, document import),
+  [keys.py](../../gateway/src/mars_gateway/keys.py) on the database with `system_id`,
+  [cli.py](../../gateway/src/mars_gateway/cli.py) routes of ADR-0012, `--db`, and
+  `mars-gateway import`. 15 new tests ([test_systems.py](../../gateway/tests/test_systems.py)).
+- **Web:** presets and `cartridgeOf` / `overridesOf` in
+  [presets.js](../../web/src/config/presets.js) (Linux host = `linux-fleet.json`),
+  [server.js](../../web/src/config/server.js) (API client), `persist` / `replace` in the doc store,
+  `startServerSystem` / `createServerRack` / `localDocuments` and the load order in
+  [runtime.js](../../web/src/runtime.js), overview as page 1 and Add system in
+  [App.jsx](../../web/src/App.jsx) and [AddSystem.jsx](../../web/src/ui/AddSystem.jsx), move and
+  server remove on the System plate. 11 new unit tests, smoke check *server systems*.
+- **Deploy:** Caddy and the Vite proxy route `/api/systems*` (behind basic auth).
+- **Docs:** ADR-0012 accepted with amendments, notes in ADR-0005/0011, gateway, web and deploy
+  READMEs, CHANGELOG.
+
+### Deviations (written into ADR-0012)
+
+- Without the gateway the display keeps ADR-0011's local path instead of a read-only demo, so
+  dev servers, static hosts and the existing smoke checks work unchanged.
+- Edited pages don't make a system `custom`: they are stored as its override and **Preset
+  pages** clears them. `custom` is only for imports.
+- `POST /api/systems` takes `key: true` from the display, since the gateway doesn't know which
+  presets push.
+- `mars.system` now remembers the last *system* (the overview's page keys follow it); the
+  overview is where every display starts.
+
+### Surprises
+
+- The Add tile unmounted the moment the first system existed (the server was no longer
+  empty), before it could show the key; it now stays up from Add until Done.
+- Vite's preview proxies `/api/systems` to a gateway that isn't there and Chromium logs the 500
+  as a console error; the smoke test answers it like a static host's SPA fallback.
+
+### Verification
+
+```
+gateway$ uv run --group dev pytest -q        35 passed
+gateway$ uv run --group dev ruff check . && ruff format --check .   All checks passed
+web$ npx vitest run                          Tests 197 passed (197)
+web$ npm run smoke                           smoke: ok (17 checks, incl. server systems)
+```

@@ -64,6 +64,10 @@ There were two ways to model this:
   - On the overview, `1`–`9` open systems and `E` manages the list.
   - Inside a system, every key works as before.
 
+- *(ADR-0012, 2026-12-05.)* On a MARS server the list comes from `/api/systems` instead, page
+  1 is always the overview (a display starts on it; `mars.system` now remembers the last
+  system, not the last view), and a system's pages follow as 2…n.
+
 ## Consequences
 
 - A system's view is keyed on the system, so switching starts afresh on that system's own

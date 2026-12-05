@@ -1,6 +1,6 @@
 # ADR-0012: Systems live in a database on the server, pages come from presets
 
-Status: proposed · 2026-12-05. Supersedes the load order of [ADR-0005](0005-config-document.md)
+Status: accepted · 2026-12-05 (step 15; amended while building it, marked *built:*). Supersedes the load order of [ADR-0005](0005-config-document.md)
 and the system list of [ADR-0011](0011-systems.md) for displays served by a MARS server.
 Neither schema changes: a system still runs as a cartridge.
 
@@ -70,9 +70,10 @@ The first presets:
   (`standardPages`).
 - `demo`: a simulated station on the standard pages, for trying MARS without a server.
 
-Presets improve with releases, and every system on a preset gets the new pages. A system
-whose pages were edited by hand is `custom`, so its pages are stored. Editing a preset system's
-layout asks first ("this system becomes custom and stops following its preset").
+Presets improve with releases, and every system on a preset gets the new pages.
+*Built:* editing a system's pages stores them in `pages` and the system keeps its preset (it
+still names its kind); **Preset pages** on the service panel sets `pages` back to NULL. Stations
+work the same way. `custom` is for imported documents, which have no preset.
 
 ### The display
 
@@ -84,7 +85,9 @@ layout asks first ("this system becomes custom and stops following its preset").
   1. `?config=<url>` or the legacy parameters: that one document, read-only, no overview
      (kiosk links, examples, the smoke test).
   2. `GET /api/systems`: the server's systems. This is the normal case.
-  3. The built-in `demo` system (a dev server or a static host without the gateway).
+  3. *Built:* this browser's own documents, as in [ADR-0011](0011-systems.md) (a dev server, a
+     static host, or the smoke test without the gateway), editable as before. The server wins
+     whenever it answers.
 - The browser keeps **only view state**: the open system and page (`mars.view`), the finish
   and the motion settings. `mars.config`, `mars.config#<id>` and `mars.systems` are no longer
   read once the server answers, except by the one-time import below.
@@ -100,7 +103,8 @@ All routes go through Caddy behind `MARS_BASIC_AUTH`, as `/api/keys` does now.
 
 ```
 GET    /api/systems                  {systems: [...], etag}
-POST   /api/systems                  {name, preset, id?} → system, and {token} once if the preset pushes
+POST   /api/systems                  {name, preset, id?, key?} → system, and {token} once with key
+                                     (the display sends key: true for presets fed by push)
 PATCH  /api/systems/<id>             {rev, name?, settings?, stations?, pages?, preset?}
 PUT    /api/systems/order            {ids: [...]}
 DELETE /api/systems/<id>             also revokes its keys (after a second press on the display)
@@ -124,7 +128,7 @@ POST   /api/systems/import           {document, name?} → a custom system from 
   and one volume.
 - The web loses the localStorage document path for served displays. The cartridge format,
   export and import stay as the exchange format.
-- Without the gateway (`npm run dev`, a static host) the display runs the demo system
-  read-only. Editing systems needs a server.
+- Without the gateway (`npm run dev`, a static host) the display runs on the browser's own
+  documents as before; only a server has presets and Add system.
 - A new device kind is a new preset in the web, plus, if its data is new, a new feed (the
   3D printer of ADR-0011 is still a later step).

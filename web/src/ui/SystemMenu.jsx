@@ -6,11 +6,13 @@ import { Field } from './service/controls.jsx';
 // The System plate in the header (ADR-0011): it names what is on screen, and a
 // press drops down the list of systems, overview first, each with its lamp.
 // With the housing open (`manage`) the list also adds, renames and removes
-// systems; a display opened from a link has a fixed list.
+// systems; a display opened from a link has a fixed list. On a MARS server
+// (ADR-0012) New system goes to the overview's Add system tile (`onAdd`),
+// systems move up and down, and the last one may go too.
 
 const CONFIRM_MS = 3000;
 
-export function SystemMenu({ rack, active, cap, onOpen, manage = false, openOnManage = false }) {
+export function SystemMenu({ rack, active, cap, onOpen, onAdd, manage = false, openOnManage = false }) {
   const systems = useSyncExternalStore(rack.subscribe, rack.getSystems);
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(null);
@@ -58,12 +60,18 @@ export function SystemMenu({ rack, active, cap, onOpen, manage = false, openOnMa
     setOpen(false);
     onOpen(id);
   };
+  // a server's answer comes later; a refusal goes to the console, the list stays as it is
+  const later = (p) => Promise.resolve(p).catch((e) => console.warn(`[MARS] systems: ${e.message}`));
   const remove = (id) => {
     if (confirm !== id) return setConfirm(id);
     setConfirm(null);
-    rack.remove(id);
+    later(rack.remove(id));
   };
   const add = () => {
+    if (rack.server) {
+      setOpen(false);
+      return onAdd?.();
+    }
     // named right away; a press on it then opens it
     const id = rack.add(`SYSTEM ${systems.length + 1}`);
     if (id) setRenaming(id);
@@ -97,7 +105,7 @@ export function SystemMenu({ rack, active, cap, onOpen, manage = false, openOnMa
                     maxLength={24}
                     autoFocus
                     onCommit={(name) => {
-                      rack.rename(s.id, name);
+                      later(rack.rename(s.id, name));
                       setRenaming(null);
                     }}
                     onCancel={() => setRenaming(null)}
@@ -112,8 +120,14 @@ export function SystemMenu({ rack, active, cap, onOpen, manage = false, openOnMa
               )}
               {editable && renaming !== s.id && (
                 <span className="sysrow-ops">
+                  {rack.move && (
+                    <>
+                      <button className="sysop" onClick={() => later(rack.move(s.id, -1))} disabled={i === 0} tabIndex={-1} title="Earlier">↑</button>
+                      <button className="sysop" onClick={() => later(rack.move(s.id, 1))} disabled={i === systems.length - 1} tabIndex={-1} title="Later">↓</button>
+                    </>
+                  )}
                   <button className="sysop" onClick={() => setRenaming(s.id)} tabIndex={-1} title="Rename">✎</button>
-                  {systems.length > 1 && (
+                  {(systems.length > 1 || rack.server) && (
                     <button className={`sysop${confirm === s.id ? ' confirm' : ''}`} onClick={() => remove(s.id)} tabIndex={-1} title="Remove this system and its document">
                       {confirm === s.id ? 'Press again' : '✕'}
                     </button>

@@ -460,7 +460,7 @@ async function checkRecovery(browser) {
     return reply({ resultType: 'matrix', result });
   });
   try {
-    await page.goto(BASE);
+    await page.goto(`${BASE}?page=1`); // a system page: the overview has no tape
     await page.waitForFunction(() => window.__mars?.stations()[0]?.getStatus().phase === 'live');
     await page.waitForTimeout(500);
     const before = await page.evaluate(() => window.__mars.stations()[0].store.latest.t);
@@ -535,7 +535,8 @@ async function checkSystems(browser) {
 
   await page.click('.systile:nth-child(2)');
   await page.waitForTimeout(500);
-  expect((await plates()).some((p) => p.startsWith('PRINTER')) && (await plates()).includes('01 BED'), `printer opened: ${(await plates()).join(' | ')}`);
+  // page 1 is the overview (ADR-0012), so a system's first page is 02
+  expect((await plates()).some((p) => p.startsWith('PRINTER')) && (await plates()).includes('02 BED'), `printer opened: ${(await plates()).join(' | ')}`);
   await page.screenshot({ path: join(SNAPSHOTS, 'systems-printer.png') });
   await page.keyboard.press('Shift+BracketLeft');
   await page.waitForTimeout(300);
@@ -564,9 +565,96 @@ async function checkSystems(browser) {
   await page.waitForTimeout(300);
   expect((await plates()).some((p) => p.startsWith('PRINTER')), `menu opened: ${(await plates()).join(' | ')}`);
 
+  // a reload starts on the overview, always; its keys after 1 are the last system's pages
   await page.goto(BASE, { waitUntil: 'load' });
   await page.waitForTimeout(1000);
-  expect((await plates()).some((p) => p.startsWith('PRINTER')), `reload shows: ${(await plates()).join(' | ')}`);
+  expect((await plates()).some((p) => p.startsWith('OVERVIEW')), `reload shows: ${(await plates()).join(' | ')}`);
+  const keys = await text(page, '.ft .key');
+  expect(keys[0]?.includes('Overview') && keys.some((k) => k.includes('Bed')), `overview keys: ${keys.join(' | ')}`);
+  await page.keyboard.press('2');
+  await page.waitForTimeout(300);
+  expect((await plates()).includes('02 BED'), `key 2 on the overview: ${(await plates()).join(' | ')}`);
+  await context.close();
+  return errors;
+}
+
+// A display served by a MARS server (ADR-0012), against a stand-in for the gateway's
+// /api/systems: an empty server offers Add system (and this browser's old layout, which
+// doesn't override it); a Linux host system comes with its key, opens on its preset's pages
+// after the overview, and a rename made on another display shows up here.
+async function checkServerSystems(browser) {
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  await context.route('**/prom/**', recordedProm);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(`console.error: ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  const expect = (ok, what) => ok || errors.push(what);
+  const plates = () => text(page, '.hd .plate-val');
+
+  let systems = [];
+  let version = 0;
+  const made = [];
+  await context.route('**/api/systems*', async (route) => {
+    const req = route.request(), url = new URL(req.url());
+    const rest = url.pathname.replace(/^\/api\/systems\/?/, '');
+    const json = (status, body, headers = {}) => route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
+    const etag = `"v${version}"`;
+    if (req.method() === 'GET') {
+      if (req.headers()['if-none-match'] === etag) return route.fulfill({ status: 304, headers: { ETag: etag } });
+      return json(200, { systems }, { ETag: etag });
+    }
+    const body = req.postDataJSON() ?? {};
+    version++;
+    if (req.method() === 'POST' && !rest) {
+      const system = { id: body.name.toLowerCase(), name: body.name, preset: body.preset, position: systems.length + 1, settings: {}, stations: [], pages: null, rev: 1 };
+      systems = [...systems, system];
+      made.push(body);
+      return json(201, body.key ? { system, token: 'mars_smoke-token' } : { system });
+    }
+    if (req.method() === 'PATCH') {
+      const i = systems.findIndex((s) => s.id === rest);
+      if (systems[i].rev !== body.rev) return json(409, { error: 'changed elsewhere', system: systems[i] });
+      const { rev, ...changes } = body;
+      systems[i] = { ...systems[i], ...changes, rev: rev + 1 };
+      return json(200, { system: systems[i] });
+    }
+    return json(404, { error: 'not found' });
+  });
+  const old = { version: 1, stations: [{ id: 'old', name: 'OLD-01', source: { kind: 'sim', hosts: 4 } }], pages: [{ id: 'p', name: 'Old', panels: [] }] };
+  await context.addInitScript((doc) => localStorage.setItem('mars.config', JSON.stringify(doc)), old);
+
+  await page.goto(BASE, { waitUntil: 'load' });
+  await page.waitForSelector('.systile-add', { timeout: 5000 });
+  expect((await plates()).some((p) => p.startsWith('OVERVIEW')), `empty server shows: ${(await plates()).join(' | ')}`);
+  expect((await text(page, '.add-import')).length === 1, 'no offer to import the old layout');
+  expect(!(await text(page, '.systile .mod-head .name')).includes('OLD-01'), 'the old layout overrode the server');
+  await page.screenshot({ path: join(SNAPSHOTS, 'server-empty.png') });
+
+  await page.fill('.systile-add input[name="system-name"]', 'Paperless');
+  await page.click('.station-pick[data-preset="linux-host"]');
+  await page.click('.add-make');
+  await page.waitForSelector('.kp-token', { timeout: 5000 });
+  expect((await page.inputValue('.kp-token')) === 'mars_smoke-token', 'the new key is not shown');
+  expect(made[0]?.preset === 'linux-host' && made[0]?.key === true, `created ${JSON.stringify(made[0])}`);
+  await page.screenshot({ path: join(SNAPSHOTS, 'server-key.png') });
+  await page.click('.add-done');
+  await page.waitForTimeout(500);
+  expect((await plates()).some((p) => p.startsWith('PAPERLESS')) && (await plates()).includes('02 FLEET'), `added system opened: ${(await plates()).join(' | ')}`);
+  const keys = await text(page, '.ft .key');
+  expect(['Overview', 'Fleet', 'Nodes', 'Signal', 'Almanac'].every((k, i) => keys[i]?.includes(k)), `system keys: ${keys.slice(0, 5).join(' | ')}`);
+  await page.screenshot({ path: join(SNAPSHOTS, 'server-system.png') });
+
+  await page.keyboard.press('1');
+  await page.waitForTimeout(300);
+  expect((await text(page, '.systile .mod-head .name')).join('|') === 'Paperless', 'key 1 did not show the overview with the new system');
+
+  // another display renames it; the next poll brings it here
+  systems = systems.map((s) => ({ ...s, name: 'Attic Pi', rev: s.rev + 1 }));
+  version++;
+  await page.evaluate(() => window.__mars.refresh());
+  await page.waitForTimeout(300);
+  expect((await text(page, '.systile .mod-head .name')).join('|') === 'Attic Pi', `rename from elsewhere: ${(await text(page, '.systile .mod-head .name')).join('|')}`);
   await context.close();
   return errors;
 }
@@ -579,6 +667,15 @@ async function main() {
   const browser = await chromium.launch({
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   });
+  // No gateway behind the preview server: /api/systems answers like a static host's SPA
+  // fallback, so the display runs on this browser's own documents (ADR-0012). A check
+  // that wants a MARS server routes it itself (checkServerSystems), which takes precedence.
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => {
+    const context = await newContext(options);
+    await context.route('**/api/systems*', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+    return context;
+  };
   let failed = 0;
   let checks = 0;
   try {
@@ -646,6 +743,15 @@ async function main() {
       for (const e of plate) console.log(`    ${e}`);
     } else {
       console.log('✓ stations plate  api discovered, added with pages, live; export → reset → import identical; invalid file refused  → snapshots/stations-*.png');
+    }
+    checks++;
+    const server = await checkServerSystems(browser);
+    if (server.length) {
+      failed++;
+      console.log('✗ server systems');
+      for (const e of server) console.log(`    ${e}`);
+    } else {
+      console.log('✓ server systems  empty server offers Add system and the import; Linux host with key; preset pages after the overview; rename from another display → snapshots/server-*.png');
     }
     checks++;
     const systems = await checkSystems(browser);
