@@ -73,11 +73,16 @@ export const worst = (list) => {
 export function createContainers(station, options = {}) {
   const { store } = station;
   const group = options.group !== 'flat';
+  let laidOut, lineCount = 8;
   return createDotMatrix({
     layout: (w, h) => {
-      const n = store.containers?.length ?? 8;
-      const lines = Math.max(8, n * (group ? 1.4 : 1) + 1);
-      return clamp(Math.min(h / (lines * 8 + 5), w / (WIDTH * 6 + 10)), 1.4, 4);
+      // the exact line count, so the table always fits (layout runs every frame)
+      const list = store.containers;
+      if (list !== laidOut) {
+        laidOut = list;
+        lineCount = list?.length ? containerLines(list, group).length + 1 : 8;
+      }
+      return clamp(Math.min(h / (Math.max(8, lineCount) * 8 + 5), w / (WIDTH * 6 + 10)), 1.2, 4);
     },
     draw(api) {
       const list = store.containers;
@@ -112,7 +117,7 @@ export function createContainers(station, options = {}) {
           [life(c), running && c.level !== C_WARN ? 4 : col],
           [c.restarts ? Math.min(999, c.restarts) : '0', c.restarts ? 2 : 4],
           [running && c.cpu != null ? `${Math.round(c.cpu * 100)}%` : '', c.cpu >= 0.9 ? 2 : 1],
-          [running ? bytes(c.memory) : '', memHot >= 0.9 ? 3 : memHot >= 0.75 ? 2 : 1],
+          [running ? (c.memory == null ? '--' : bytes(c.memory)) : '', c.memory == null ? 4 : memHot >= 0.9 ? 3 : memHot >= 0.75 ? 2 : 1],
           [mark, markCol],
         ]);
       });

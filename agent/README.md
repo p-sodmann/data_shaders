@@ -115,6 +115,10 @@ Two version checks:
 
 The **Linux host** and **Fleet** presets show them on the **Docker** page.
 
+Memory reads `--` on hosts whose kernel has the memory cgroup off: Raspberry Pi OS boots with
+`cgroup_disable=memory`. Add `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` and reboot
+to get it.
+
 ## Settings
 
 | Variable | Option | Default | |
