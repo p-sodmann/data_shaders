@@ -106,7 +106,8 @@ Colour is a signal, never decoration: mint is nominal, amber is warn, orange is 
 
 ## Keys
 
-`1`–`9` jump to the first nine pages, `←` / `→` or `[` / `]` step through all of them (the footer shows nine page keys, with `◂` / `▸` where more are hidden) · `A` auto-cycle pages · `F` fullscreen (or double-click) · `T` inject a test incident into a station on the current page (`Shift+T` picks which, when the page shows several; the key names it) · `S` time base ×1 / ×10 / ×60 for every simulated station (live stations always run at ×1) · `B` graphite or ivory finish · `E` opens the service panel (see below).
+`1`–`9` jump to the first nine pages, `←` / `→` or `[` / `]` step through all of them (the footer shows nine page keys, with `◂` / `▸` where more are hidden) · `A` auto-cycle pages · `F` fullscreen (or double-click) · `T` inject a test incident into a station on the current page (`Shift+T` picks which, when the page shows several; the key names it) · `S` time base ×1 / ×10 / ×60 for every simulated station (live stations always run at ×1) · `B` graphite or ivory finish · `E` opens the service panel (see below) · `O` overview of all
+systems · `{` / `}` step through systems (see [Systems](#systems)).
 The pointer hides after 2.5 s.
 
 ## The service panel (editing pages)
@@ -222,10 +223,42 @@ __mars.save()                         // keep it in this display's localStorage
 __mars.stations()  __mars.stats()     // running stations, live GPU objects
 ```
 
+## Systems
+
+One display can carry several systems, such as a Pi fleet and a 3D printer
+([ADR-0011](../docs/adr/0011-systems.md)). Each system is a whole config document with its own
+stations, pages, Prometheus URL, undo history and remembered page.
+
+- **Switching.** The **System** plate in the header names the system on screen. Press it for
+  the list: the overview first, then every system with its alarm lamp. `{` / `}` step through
+  the systems.
+- **The overview** (`O`, or `?system=overview`) gives every system a module with its alarm
+  lamp, its counts and a live station board. Press a module, or its number key, to open the
+  system.
+- **Managing the list.** With the housing open (`E`), or with `E` on the overview, the list
+  also adds a system (on the built-in document), renames one or removes one. Remove asks for a
+  second press. Give a new system its stations and pages as usual, for example through
+  **Layouts** or a cartridge.
+- **Where the list comes from.** It is kept in `localStorage["mars.systems"]`. A display that
+  has no list of its own reads `/config/systems.json` instead:
+
+  ```json
+  { "systems": [{ "id": "main", "name": "Pi fleet" }, { "id": "printer", "name": "Printer" }] }
+  ```
+
+  System `main` uses the keys and file it always had (`mars.config`, `/config/mars.json`).
+  System `<id>` uses `mars.config#<id>` and `/config/<id>.json`, unless its entry gives a
+  `url`.
+- **Without any list**, the display has the one system it always had.
+- **A `?config=` link** shows only its own document.
+- **Every system keeps running** in the background, so its lamps stay live and switching
+  never reloads a tape.
+
 ## URL parameters
 
 `?fps=30&dpr=1.5&finish=ivory&page=2&cycle=120` override the document's `device` block for this
-session. `?unlock=1` lets `E` open a locked device for this session. Use `fps=30` and `dpr=1` on weak machines or 4K panels: `dpr` caps the browser's
+session (`page` for the first system shown). `?system=<id>` or `?system=overview` picks the first
+view. `?unlock=1` lets `E` open a locked device for this session. Use `fps=30` and `dpr=1` on weak machines or 4K panels: `dpr` caps the browser's
 `devicePixelRatio`, so on a 4K panel at 100 % scale it needs Chromium's
 `--force-device-scale-factor=2` too ([deploy/KIOSK.md](../deploy/KIOSK.md)).
 

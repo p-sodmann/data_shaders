@@ -489,6 +489,76 @@ async function checkRecovery(browser) {
   return errors;
 }
 
+// Systems (ADR-0011): a display with two cartridges opens on the overview (?system=overview)
+// with a tile each, a press on a tile opens that system on its own pages, { } and O move
+// between systems and the overview without leaking GPU objects, the System plate lists them,
+// and a reload comes back to the view it left.
+async function checkSystems(browser) {
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(`console.error: ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  const printer = {
+    version: 1,
+    stations: [{ id: 'printer', name: 'PRUSA-01', source: { kind: 'sim', hosts: 4, seed: 7 } }],
+    pages: [{ id: 'bed', name: 'Bed', panels: [{ id: 'tape', type: 'tape', station: 'printer', x: 0, y: 0, w: 12, h: 8 }] }],
+  };
+  await context.addInitScript((doc) => {
+    if (localStorage.getItem('mars.systems')) return;
+    localStorage.setItem('mars.systems', JSON.stringify([{ id: 'main', name: 'PI FLEET' }, { id: 'printer', name: 'PRINTER' }]));
+    localStorage.setItem('mars.config#printer', JSON.stringify(doc));
+  }, printer);
+  const stats = () => page.evaluate(() => window.__mars?.stats?.());
+  const plates = () => text(page, '.hd .plate-val');
+  const expect = (ok, what) => ok || errors.push(what);
+
+  await page.goto(`${BASE}?system=overview`, { waitUntil: 'load' });
+  await page.waitForTimeout(SETTLE_MS);
+  const tiles = await text(page, '.systile .mod-head .name');
+  expect(tiles.join('|') === 'PI FLEET|PRINTER', `overview tiles: ${tiles.join(' | ')}`);
+  expect((await plates()).some((p) => p.startsWith('OVERVIEW')), `overview plate: ${(await plates()).join(' | ')}`);
+  await page.screenshot({ path: join(SNAPSHOTS, 'systems-overview.png') });
+  const before = await stats();
+
+  await page.click('.systile:nth-child(2)');
+  await page.waitForTimeout(500);
+  expect((await plates()).some((p) => p.startsWith('PRINTER')) && (await plates()).includes('01 BED'), `printer opened: ${(await plates()).join(' | ')}`);
+  await page.screenshot({ path: join(SNAPSHOTS, 'systems-printer.png') });
+  await page.keyboard.press('Shift+BracketLeft');
+  await page.waitForTimeout(300);
+  expect((await plates()).some((p) => p.startsWith('PI FLEET')), `{ to the Pi fleet: ${(await plates()).join(' | ')}`);
+
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press('Shift+BracketRight');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('o');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('o');
+    await page.waitForTimeout(150);
+  }
+  await page.keyboard.press('o');
+  await page.waitForTimeout(1000);
+  expect((await text(page, '.systile')).length === 2, 'O did not end on the overview');
+  const after = await stats();
+  for (const k of Object.keys(before ?? {})) {
+    if (after[k] !== before[k]) errors.push(`${k}: ${before[k]} on the overview before, ${after[k]} after switching systems`);
+  }
+
+  await page.click('.sysplate-btn');
+  const rows = await text(page, '.sysmenu .sysrow .name');
+  expect(rows.join('|') === 'Overview|PI FLEET|PRINTER', `system menu: ${rows.join(' | ')}`);
+  await page.click('.sysmenu .sysrow:nth-child(3) .sysrow-pick');
+  await page.waitForTimeout(300);
+  expect((await plates()).some((p) => p.startsWith('PRINTER')), `menu opened: ${(await plates()).join(' | ')}`);
+
+  await page.goto(BASE, { waitUntil: 'load' });
+  await page.waitForTimeout(1000);
+  expect((await plates()).some((p) => p.startsWith('PRINTER')), `reload shows: ${(await plates()).join(' | ')}`);
+  await context.close();
+  return errors;
+}
+
 async function main() {
   build();
   mkdirSync(SNAPSHOTS, { recursive: true });
@@ -564,6 +634,15 @@ async function main() {
       for (const e of plate) console.log(`    ${e}`);
     } else {
       console.log('✓ stations plate  api discovered, added with pages, live; export → reset → import identical; invalid file refused  → snapshots/stations-*.png');
+    }
+    checks++;
+    const systems = await checkSystems(browser);
+    if (systems.length) {
+      failed++;
+      console.log('✗ systems');
+      for (const e of systems) console.log(`    ${e}`);
+    } else {
+      console.log('✓ systems  overview tiles, tile opens a system, { } and O switch without leaking GPU objects, menu, reload keeps the view  → snapshots/systems-*.png');
     }
   } finally {
     await browser.close();

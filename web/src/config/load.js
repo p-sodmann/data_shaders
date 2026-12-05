@@ -46,7 +46,16 @@ async function fetchJson(fetchFn, url) {
   return { raw: JSON.parse(text) };
 }
 
-export async function loadDoc({ search = '', storage = globalThis.localStorage, fetch: fetchFn = globalThis.fetch } = {}) {
+// storageKey / serverUrl: where this display keeps its own copy and where the
+// server's document lives. The defaults are the first system's (ADR-0011);
+// other systems pass their own (config/systems.js).
+export async function loadDoc({
+  search = '',
+  storage = globalThis.localStorage,
+  fetch: fetchFn = globalThis.fetch,
+  storageKey = STORAGE_KEY,
+  serverUrl = SERVER_URL,
+} = {}) {
   const q = new URLSearchParams(search);
   const problems = [];
   const attempt = (what, fn) => {
@@ -80,31 +89,31 @@ export async function loadDoc({ search = '', storage = globalThis.localStorage, 
     const legacy = legacyDoc(q);
     if (legacy) {
       const doc = attempt('URL parameters', () => prepare(legacy));
-      if (doc) return { doc, origin: 'url', key: STORAGE_KEY, problems };
+      if (doc) return { doc, origin: 'url', key: storageKey, problems };
     }
   }
 
-  const stored = attempt('localStorage', () => storage?.getItem(STORAGE_KEY));
+  const stored = attempt('localStorage', () => storage?.getItem(storageKey));
   if (stored) {
-    const doc = attempt(`localStorage["${STORAGE_KEY}"]`, () => prepare(JSON.parse(stored)));
-    if (doc) return { doc, origin: 'local', key: STORAGE_KEY, problems };
+    const doc = attempt(`localStorage["${storageKey}"]`, () => prepare(JSON.parse(stored)));
+    if (doc) return { doc, origin: 'local', key: storageKey, problems };
   }
 
   try {
-    const r = await fetchJson(fetchFn, SERVER_URL);
+    const r = await fetchJson(fetchFn, serverUrl);
     if (!r.missing) {
-      const doc = attempt(SERVER_URL, () => prepare(r.raw));
-      if (doc) return { doc, origin: 'server', key: STORAGE_KEY, problems };
+      const doc = attempt(serverUrl, () => prepare(r.raw));
+      if (doc) return { doc, origin: 'server', key: storageKey, problems };
     }
   } catch (e) {
-    problems.push(`${SERVER_URL}: ${e.message}`);
+    problems.push(`${serverUrl}: ${e.message}`);
   }
 
-  return { doc: prepare(defaultDoc()), origin: 'default', key: STORAGE_KEY, problems };
+  return { doc: prepare(defaultDoc()), origin: 'default', key: storageKey, problems };
 }
 
 // Device settings for this session: URL parameters override the document's
-// `device` block (and the finish and page this display last showed). They are
+// `device` block (and the finish this display last showed). They are
 // never written back into the document.
 export function deviceSettings(doc, { search = '', storage = globalThis.localStorage } = {}) {
   const q = new URLSearchParams(search);
@@ -125,7 +134,10 @@ export function deviceSettings(doc, { search = '', storage = globalThis.localSto
     dpr: num('dpr') || doc.device.dpr,
     cycle: num('cycle') ?? doc.device.cycle,
     finish,
-    // 1-based; App clamps it to the document's page count
-    page: Math.round(num('page') || +stored('mars.page') || 1),
+    // whether the URL set the cycle, which then wins over each system's own
+    urlCycle: num('cycle') !== undefined,
+    // ?page= for the first system shown, 1-based (App clamps it to the page
+    // count); otherwise each system opens on the page it last showed (ADR-0011)
+    page: num('page') ? Math.round(num('page')) : null,
   };
 }

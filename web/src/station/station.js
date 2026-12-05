@@ -42,12 +42,15 @@ const RETRY_MS = [2000, 5000, 10000, 30000];
 const archiveStartOf = (now) => Math.floor(now / ROW_SECONDS) * ROW_SECONDS - (ROWS - 1) * ROW_SECONDS;
 
 // Source identity is part of the cache key: a document id can be rebound to another system.
-export function stationHistoryKey(def, prometheus = '/prom') {
+// `system` keeps two cartridges (ADR-0011) with the same station entry apart; the
+// main system keeps the key it always had.
+export function stationHistoryKey(def, prometheus = '/prom', system = 'main') {
   const src = def.source ?? { kind: 'sim' };
   const identity = src.kind === 'prometheus'
     ? [prometheus.replace(/\/+$/, ''), src.station]
     : src.kind === 'poll' ? src.url : [src.seed ?? null, src.hosts ?? 32];
-  return `station:v2:${JSON.stringify([def.id, src.kind, identity])}`;
+  const key = `station:v2:${JSON.stringify([def.id, src.kind, identity])}`;
+  return system === 'main' ? key : `${key}@${system}`;
 }
 
 export function createStation(def, ctx = {}) {
@@ -127,7 +130,7 @@ export function createStation(def, ctx = {}) {
 
   // Cache only this system's history. Ambiguous old keys are deliberately left behind;
   // Prometheus restores its history and simulated stations synthesize theirs again.
-  const almanac = createAlmanac({ profile, key: stationHistoryKey(def, ctx.prometheus ?? '/prom') });
+  const almanac = createAlmanac({ profile, key: stationHistoryKey(def, ctx.prometheus ?? '/prom', ctx.system ?? 'main') });
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 

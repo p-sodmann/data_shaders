@@ -851,3 +851,91 @@ body.idle, body.idle * { cursor: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .ov.recovery-notice, .ov.recovery-notice::after { animation: none; }
 }
+
+/* ---------- systems (ADR-0011) ---------- */
+/* a system's view is header, deck and key row of the device's own grid */
+.sysview { display: contents; }
+
+/* the System plate: an engraved plate that drops down the list of systems */
+.sysplate { position: relative; }
+.sysplate-btn {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.7vmin;
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sysplate-btn .plate-val { display: flex; align-items: baseline; gap: 0.8vmin; }
+.sysplate-mark { font-style: normal; font-size: calc(var(--u) * 0.8); color: var(--ink-faint); transition: transform 0.15s; }
+.sysplate.open .sysplate-mark { transform: rotate(180deg); }
+.sysmenu {
+  position: absolute;
+  top: calc(100% + 1.2vmin);
+  left: -1.2vmin;
+  z-index: 4; /* above the canvas, over the deck's glass */
+  min-width: 34vmin;
+  margin: 0;
+  padding: 0.8vmin;
+  list-style: none;
+  border-radius: 0.8vmin;
+  background: linear-gradient(var(--body-hi), var(--body));
+  box-shadow: 0 0 0 1px var(--rule), 0 1.2vmin 3vmin rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+.sysrow { display: flex; align-items: center; gap: 0.6vmin; border-radius: 0.5vmin; }
+.sysrow + .sysrow { border-top: 1px solid var(--rule); }
+.sysrow.add { border-top-style: dashed; }
+.sysrow-pick {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 1.2vmin;
+  min-width: 0;
+  padding: 1vmin 0.8vmin;
+  border: 0;
+  background: none;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: var(--u);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+.sysrow-pick:hover, .sysrow.on .sysrow-pick { color: var(--ink); }
+.sysrow-pick .num { font-size: calc(var(--u) * 0.78); color: var(--ink-faint); border: 1px solid var(--rule); border-radius: 99px; padding: 0.1em 0.55em; min-width: 2.6em; text-align: center; }
+.sysrow.on .sysrow-pick .num { color: var(--ink); border-color: var(--ink-dim); }
+.sysrow-pick .name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sysrow-pick .meta { color: var(--ink-faint); font-size: calc(var(--u) * 0.8); }
+.sysrow-pick.renaming { cursor: default; }
+.sysrow-pick.renaming .field { flex: 1; }
+.sysrow-ops { display: flex; gap: 0.4vmin; padding-right: 0.4vmin; }
+.sysop {
+  padding: 0.4vmin 0.8vmin;
+  border: 1px solid var(--rule);
+  border-radius: 0.4vmin;
+  background: none;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: calc(var(--u) * 0.8);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.sysop:hover { color: var(--ink); }
+.sysop.confirm { color: var(--signal); border-color: var(--signal); }
+
+/* the overview: one module per system; a press opens it */
+.systile { position: relative; cursor: pointer; }
+.systile .mod-head .name { transition: color 0.15s; }
+.systile:hover .mod-head .name { color: var(--ink); text-decoration: underline; text-underline-offset: 0.4em; text-decoration-color: var(--rule); }
+.systile-lamps { display: flex; gap: 2.4vmin; align-items: flex-end; }
+.systile-lamps .lampwrap { flex-direction: row; gap: 1vmin; padding: 0; }
+.systile-lamps .lamp { width: 1.8vmin; height: 1.8vmin; }

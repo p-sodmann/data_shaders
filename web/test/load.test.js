@@ -179,13 +179,14 @@ describe('device settings', () => {
   const doc = { device: { finish: 'graphite', fps: 60, dpr: 2, cycle: 30, locked: false } };
 
   it('come from the document by default', () => {
-    expect(deviceSettings(doc, { storage: memoryStorage() })).toEqual({ fps: 60, dpr: 2, cycle: 30, finish: 'graphite', page: 1 });
+    expect(deviceSettings(doc, { storage: memoryStorage() })).toEqual({ fps: 60, dpr: 2, cycle: 30, urlCycle: false, finish: 'graphite', page: null });
   });
 
   it('are overridden by URL parameters, which beat what the display remembers', () => {
     const storage = memoryStorage({ 'mars.finish': 'graphite', 'mars.page': '3' });
-    expect(deviceSettings(doc, { storage, search: '?fps=30&dpr=1&cycle=0&finish=ivory&page=2' })).toEqual({ fps: 30, dpr: 1, cycle: 0, finish: 'ivory', page: 2 });
-    expect(deviceSettings(doc, { storage, search: '?finish=nope' })).toMatchObject({ finish: 'graphite', page: 3 });
+    expect(deviceSettings(doc, { storage, search: '?fps=30&dpr=1&cycle=0&finish=ivory&page=2' })).toEqual({ fps: 30, dpr: 1, cycle: 0, urlCycle: true, finish: 'ivory', page: 2 });
+    // the page a display remembers is each system's own now (config/systems.js)
+    expect(deviceSettings(doc, { storage, search: '?finish=nope' })).toMatchObject({ finish: 'graphite', page: null });
   });
 });
 

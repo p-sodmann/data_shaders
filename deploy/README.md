@@ -96,7 +96,16 @@ The Prometheus container must reach `shop.lan:8000` (DNS, firewall; see
 
 The display saves what you add in its own browser (localStorage). To give every display the
 same stations and pages, export the document from the service panel (cartridge keys) and save
-it as `site/config/mars.json`: a display without its own saved copy loads it.
+it as `site/config/mars.json`: a display without its own saved copy loads it. For several
+systems on one display ([ADR-0011](../docs/adr/0011-systems.md)), add
+`site/config/systems.json`:
+
+```json
+{ "systems": [{ "id": "main", "name": "Pi fleet" }, { "id": "printer", "name": "Printer" }] }
+```
+
+Next to it, put one document per system. `main` keeps `mars.json`, and any other system `<id>`
+uses `<id>.json`.
 
 Prometheus has no published port in the prod file. To look at its targets:
 

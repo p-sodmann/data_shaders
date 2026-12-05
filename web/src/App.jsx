@@ -1,9 +1,12 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createEngine } from './gl/engine.js';
 import { HOUSING } from './instruments/registry.js';
-import { worstStation } from './station/manager.js';
 import { EngineContext, Key, Module, Screen } from './ui/device.jsx';
 import { PageView, firstNumbers } from './ui/PageView.jsx';
+import { OverviewView } from './ui/OverviewView.jsx';
+import { SystemMenu } from './ui/SystemMenu.jsx';
+import { noStore, useAllStations, useDeviceAlerts, useWorstState } from './ui/hooks.js';
+import { ACTIVE_KEY, OVERVIEW, systemKeys, systemName } from './config/systems.js';
 import { Field } from './ui/service/controls.jsx';
 import { addPage, deletePage, movePage, renamePage } from './config/edit.js';
 
@@ -20,31 +23,6 @@ const toggleFullscreen = () => {
   if (document.fullscreenElement) document.exitFullscreen?.();
   else document.documentElement.requestFullscreen?.();
 };
-
-const noStore = { subscribe: () => () => {}, getSnapshot: () => null };
-
-// The worst state across all stations, for the alarm lamp: store.status, so a
-// STALE station darkens it and an external alert lights it amber. Re-renders
-// when any station's store notifies.
-function useWorstState(list) {
-  const subscribe = useCallback(
-    (fn) => {
-      const offs = list.map((s) => s.store.subscribe(fn));
-      return () => offs.forEach((off) => off());
-    },
-    [list],
-  );
-  return useSyncExternalStore(subscribe, () => worstStation(list)?.store.status ?? 'NOMINAL');
-}
-
-// The header's EXT lamp: alerts that name no station. null without a
-// Prometheus station (no lamp), otherwise whether any is firing.
-function useDeviceAlerts(manager) {
-  return useSyncExternalStore(manager.subscribe, () => {
-    const a = manager.device.alerts;
-    return a ? a.external.length > 0 : null;
-  });
-}
 
 // The footer shows at most this many page keys: a window around the current
 // page, with a mark on the side where more are hidden. Keys 1–9 reach the
@@ -64,7 +42,11 @@ function stationsOnPage(page, byId, list) {
   return found.length ? found : list;
 }
 
-export default function App({ docStore, manager, device }) {
+// One system on screen (ADR-0011): its pages, service panel and keys. Keyed
+// on the system, so switching systems starts afresh on that system's own
+// page; its stations keep running underneath.
+function SystemView({ system, rack, device, shell }) {
+  const { docStore, manager } = system;
   const doc = useSyncExternalStore(docStore.subscribe, docStore.getDoc);
   const meta = useSyncExternalStore(docStore.subscribe, docStore.getMeta);
   const { list, byId } = useSyncExternalStore(manager.subscribe, manager.getSnapshot);
@@ -83,12 +65,8 @@ export default function App({ docStore, manager, device }) {
   const simStore = sim?.store ?? noStore;
   const simSnap = useSyncExternalStore(simStore.subscribe, simStore.getSnapshot);
 
-  const canvasRef = useRef(null);
-  const [engine, setEngine] = useState(null);
-  const [failure, setFailure] = useState(null);
-  const [finish, setFinish] = useState(device.finish);
-  const [page, setPage] = useState(device.page);
-  const [cycle, setCycle] = useState(device.cycle);
+  const [page, setPage] = useState(() => shell.startPage(system));
+  const [cycle, setCycle] = useState(() => (device.urlCycle ? device.cycle : doc.device.cycle));
   // which of the current page's stations T injects into (Shift+T cycles)
   const [target, setTarget] = useState(0);
 
@@ -126,7 +104,7 @@ export default function App({ docStore, manager, device }) {
   const live = useRef(null);
   live.current = { pages, testable, testStation, list, editing, locked };
 
-  useEffect(() => localStorage.setItem('mars.page', pageNo), [pageNo]);
+  useEffect(() => localStorage.setItem(systemKeys(system.id).pageKey, pageNo), [system.id, pageNo]);
   useEffect(() => setTarget(0), [current.id]);
   // pages don't turn while the housing is open
   useEffect(() => {
@@ -144,20 +122,6 @@ export default function App({ docStore, manager, device }) {
     setConfirmDelete(false);
   }, [pageNo, editing]);
 
-  useEffect(() => {
-    let e = null;
-    try {
-      e = createEngine(canvasRef.current, { fps: device.fps, dpr: device.dpr });
-      setEngine(e);
-      // debug hook: live screens and GPU objects, read by the smoke test's page-switch check
-      window.__mars = Object.assign(window.__mars ?? {}, { stats: e.stats, frames: e.frames });
-    } catch (err) {
-      setFailure(String(err?.message || err));
-    }
-    return () => e?.destroy();
-  }, []);
-
-  useEffect(() => localStorage.setItem('mars.finish', finish), [finish]);
 
   const actions = useMemo(
     () => ({
@@ -183,7 +147,9 @@ export default function App({ docStore, manager, device }) {
           s.store.refresh();
         }
       },
-      finish: () => setFinish((f) => (f === 'ivory' ? 'graphite' : 'ivory')),
+      finish: () => shell.toggleFinish(),
+      overview: () => shell.open(OVERVIEW),
+      system: (dir) => shell.step(dir),
       page: (n) => setPage(n),
       next: () => setPage((p) => (Math.min(p, live.current.pages.length) % live.current.pages.length) + 1),
       prev: () => {
@@ -302,6 +268,9 @@ export default function App({ docStore, manager, device }) {
               arrowleft: actions.prev,
               ']': actions.next,
               '[': actions.prev,
+              o: actions.overview,
+              '{': () => actions.system(-1),
+              '}': () => actions.system(1),
             }[key] ?? (/^[1-9]$/.test(e.key) && +e.key <= live.current.pages.length ? () => actions.page(+e.key) : null));
       if (fn) {
         e.preventDefault();
@@ -349,49 +318,26 @@ export default function App({ docStore, manager, device }) {
 
   const nodes = list.reduce((n, s) => n + s.store.hostCount, 0);
 
+  const stationsCap = named ? `${doc.stations.length} stations` : doc.stations[0].name;
   return (
-    <EngineContext.Provider value={engine}>
-      <div className={`room ${finish}`}>
-        <div className="device" onDoubleClick={toggleFullscreen} {...dropFile}>
-          <canvas className="gl" ref={canvasRef} />
-
-          <header className="hd">
-            <div className="brand">
-              <div className="wordmark">MARS</div>
-              <div className="brand-sub">
-                <b>Monitor Any Remote System</b>
-                <span>Model M-01 · Tape Archive Terminal</span>
-              </div>
-            </div>
-            <div className="plate">
-              <span className="cap">Station{meta.origin === 'url-local' ? ' · local copy' : ''}</span>
-              <span className="plate-val">{named ? `${doc.stations.length} STATIONS` : doc.stations[0].name}</span>
-            </div>
-            <div className="plate">
-              <span className="cap">Page{cycle ? ` · auto ${cycle}s` : ''}</span>
-              <span className="plate-val">
-                {String(pageNo).padStart(2, '0')} {current.name.toUpperCase()}
-              </span>
-            </div>
-            <div className="hd-right">
-              <div className="lampwrap">
-                <i className={`lamp ${lamp}`} />
-                <span className="cap">Alarm</span>
-              </div>
-              {ext !== null && (
-                <div className="lampwrap" title="Prometheus alerts without a station label">
-                  <i className={`lamp ${ext ? 'DEGRADED' : 'NOMINAL'}`} />
-                  <span className="cap">Ext</span>
-                </div>
-              )}
-              <Module name="System" className="status-mod">
-                <Screen inst={housing.status} />
-              </Module>
-              <Module name="Local time" className="clock-mod" meta={snap && snap.speed !== 1 ? `×${snap.speed}` : null}>
-                <Screen inst={housing.clock} />
-              </Module>
-            </div>
-          </header>
+    <div className="sysview" {...dropFile}>
+      <Housing
+        plate={
+          <SystemMenu
+            rack={rack}
+            active={system.id}
+            cap={`${system.name ? `System · ${stationsCap}` : 'Station'}${meta.origin === 'url-local' ? ' · local copy' : ''}`}
+            onOpen={shell.open}
+            manage={editing}
+          />
+        }
+        pageCap={`Page${cycle ? ` · auto ${cycle}s` : ''}`}
+        pageVal={`${String(pageNo).padStart(2, '0')} ${current.name.toUpperCase()}`}
+        lamp={lamp}
+        ext={ext}
+        housing={housing}
+        clockMeta={snap && snap.speed !== 1 ? `×${snap.speed}` : null}
+      />
 
           {editing ? (
             <Suspense fallback={<main className="deck" />}>
@@ -466,6 +412,7 @@ export default function App({ docStore, manager, device }) {
               ) : (
                 <>
                   <Key k="A" onClick={actions.auto} active={!!cycle}>Auto</Key>
+                  {shell.count > 1 && <Key k="O" onClick={actions.overview}>Overview</Key>}
                   <span className="keysep" />
                   <Key k="F" onClick={actions.fullscreen}>Fullscreen</Key>
                   <Key k="T" onClick={actions.test} accent>
@@ -494,6 +441,220 @@ export default function App({ docStore, manager, device }) {
             </div>
           </footer>
 
+    </div>
+  );
+}
+
+// The header: brand, the System plate (selector), the page plate, the lamps
+// and the housing's tubes.
+function Housing({ plate, pageCap, pageVal, lamp, ext, housing, clockMeta }) {
+  return (
+    <header className="hd">
+      <div className="brand">
+        <div className="wordmark">MARS</div>
+        <div className="brand-sub">
+          <b>Monitor Any Remote System</b>
+          <span>Model M-01 · Tape Archive Terminal</span>
+        </div>
+      </div>
+      {plate}
+      <div className="plate">
+        <span className="cap">{pageCap}</span>
+        <span className="plate-val">{pageVal}</span>
+      </div>
+      <div className="hd-right">
+        <div className="lampwrap">
+          <i className={`lamp ${lamp}`} />
+          <span className="cap">Alarm</span>
+        </div>
+        {ext !== null && (
+          <div className="lampwrap" title="Prometheus alerts without a station label">
+            <i className={`lamp ${ext ? 'DEGRADED' : 'NOMINAL'}`} />
+            <span className="cap">Ext</span>
+          </div>
+        )}
+        <Module name="System" className="status-mod">
+          <Screen inst={housing.status} />
+        </Module>
+        <Module name="Local time" className="clock-mod" meta={clockMeta}>
+          <Screen inst={housing.clock} />
+        </Module>
+      </div>
+    </header>
+  );
+}
+
+// Whether any system's alerts without a station label are firing; null when
+// no system reads from Prometheus.
+function useAnyAlerts(systems) {
+  const subscribe = useCallback(
+    (fn) => {
+      const offs = systems.map((s) => s.manager.subscribe(fn));
+      return () => offs.forEach((off) => off());
+    },
+    [systems],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    const all = systems.map((s) => s.manager.device.alerts).filter(Boolean);
+    return all.length ? all.some((a) => a.external.length > 0) : null;
+  });
+}
+
+// The overview on screen (ADR-0011): every system's tile, the systems as keys
+// in the key row, and the housing over all of them. E opens the System plate's
+// management (add, rename, remove systems); pages are edited inside a system.
+function OverviewScreen({ rack, shell, canManage }) {
+  const systems = useSyncExternalStore(rack.subscribe, rack.getSystems);
+  const all = useAllStations(systems);
+  const lamp = useWorstState(all);
+  const ext = useAnyAlerts(systems);
+  const [manage, setManage] = useState(false);
+  // the housing's tubes read every system's stations, whichever are there now
+  const housing = useMemo(() => {
+    const device = { get stations() { return rack.getSystems().flatMap((s) => s.manager.getSnapshot().list); } };
+    return { status: HOUSING.status(device), clock: HOUSING.clock(device) };
+  }, [rack]);
+  const live = useRef(null);
+  live.current = { systems, canManage, last: shell.last };
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      const { systems: list, canManage: may, last } = live.current;
+      const fn =
+        {
+          f: toggleFullscreen,
+          b: shell.toggleFinish,
+          e: () => may && setManage((m) => !m),
+          escape: () => setManage(false),
+          o: () => shell.open(last),
+          '{': () => shell.step(-1),
+          '}': () => shell.step(1),
+        }[key] ?? (/^[1-9]$/.test(e.key) && +e.key <= list.length ? () => shell.open(list[+e.key - 1].id) : null);
+      if (fn) {
+        e.preventDefault();
+        fn();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shell]);
+
+  const shown = systems.slice(0, PAGE_KEYS);
+  return (
+    <div className="sysview">
+      <Housing
+        plate={<SystemMenu rack={rack} active={OVERVIEW} cap="System · all" onOpen={shell.open} manage={manage} openOnManage />}
+        pageCap="Overview"
+        pageVal={`${systems.length} ${systems.length === 1 ? 'SYSTEM' : 'SYSTEMS'}`}
+        lamp={lamp}
+        ext={ext}
+        housing={housing}
+        clockMeta={null}
+      />
+      <OverviewView systems={systems} onOpen={shell.open} />
+      <footer className="ft">
+        <div className="keys">
+          {shown.map((s, i) => (
+            <Key key={s.id} k={i + 1} onClick={() => shell.open(s.id)}>
+              {systemName(s)}
+            </Key>
+          ))}
+          {systems.length > shown.length && <span className="keymore">▸</span>}
+          <span className="keysep" />
+          <Key k="O" onClick={() => shell.open(shell.last)}>Back</Key>
+          <Key k="F" onClick={toggleFullscreen}>Fullscreen</Key>
+          <Key k="B" onClick={shell.toggleFinish}>Finish</Key>
+          <span className="keysep" />
+          <Key k="E" className="service-key" active={manage} onClick={() => canManage && setManage((m) => !m)} disabled={!canManage}>
+            {canManage ? 'Systems' : 'Locked'}
+          </Key>
+        </div>
+        <div className="grille" />
+        <div className="serial">
+          {systems.length} systems · {all.length} stations · SN 0001
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+// The device: one canvas and WebGL engine for whatever is on screen, the
+// finish, and which view that is: one system, or the overview (ADR-0011).
+export default function App({ rack, device, view, handle }) {
+  const systems = useSyncExternalStore(rack.subscribe, rack.getSystems);
+  const canvasRef = useRef(null);
+  const [engine, setEngine] = useState(null);
+  const [failure, setFailure] = useState(null);
+  const [finish, setFinish] = useState(device.finish);
+  const [active, setActive] = useState(view);
+  // the system the overview's O key goes back to
+  const [last, setLast] = useState(view === OVERVIEW ? systems[0].id : view);
+  // ?page= is for the first system shown; after that each system has its own
+  const urlPage = useRef(device.page);
+  // a removed system falls back to the first one
+  const system = active === OVERVIEW ? null : (systems.find((s) => s.id === active) ?? systems[0]);
+  const shown = system?.id ?? OVERVIEW;
+
+  useEffect(() => {
+    let e = null;
+    try {
+      e = createEngine(canvasRef.current, { fps: device.fps, dpr: device.dpr });
+      setEngine(e);
+      // debug hook: live screens and GPU objects, read by the smoke test's page-switch check
+      window.__mars = Object.assign(window.__mars ?? {}, { stats: e.stats, frames: e.frames });
+    } catch (err) {
+      setFailure(String(err?.message || err));
+    }
+    return () => e?.destroy();
+  }, []);
+
+  useEffect(() => localStorage.setItem('mars.finish', finish), [finish]);
+  useEffect(() => {
+    localStorage.setItem(ACTIVE_KEY, shown);
+    if (system) {
+      handle.active = system;
+      setLast(system.id);
+    }
+  }, [shown, system, handle]);
+
+  const live = useRef(null);
+  live.current = { systems, shown };
+  const shell = useMemo(
+    () => ({
+      open: (id) => setActive(id),
+      // step through the systems; from the overview, to the first or last
+      step(dir) {
+        const { systems: list, shown: at } = live.current;
+        const i = list.findIndex((s) => s.id === at);
+        const next = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+        setActive(list[next].id);
+      },
+      toggleFinish: () => setFinish((f) => (f === 'ivory' ? 'graphite' : 'ivory')),
+      startPage(sys) {
+        const fromUrl = urlPage.current;
+        urlPage.current = null;
+        if (fromUrl) return fromUrl;
+        return Math.round(+localStorage.getItem(systemKeys(sys.id).pageKey) || 1);
+      },
+    }),
+    [],
+  );
+  const viewShell = useMemo(() => ({ ...shell, count: systems.length, last }), [shell, systems.length, last]);
+  const canManage = !rack.fixed && (!systems.some((s) => s.docStore.getDoc().device.locked) || new URLSearchParams(location.search).get('unlock') === '1');
+
+  return (
+    <EngineContext.Provider value={engine}>
+      <div className={`room ${finish}`}>
+        <div className="device" onDoubleClick={toggleFullscreen}>
+          <canvas className="gl" ref={canvasRef} />
+          {system ? (
+            <SystemView key={system.id} system={system} rack={rack} device={device} shell={viewShell} />
+          ) : (
+            <OverviewScreen rack={rack} shell={viewShell} canManage={canManage} />
+          )}
           {failure && (
             <div className="failure">
               <b>NO PICTURE</b>

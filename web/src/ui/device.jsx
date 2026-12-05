@@ -20,9 +20,9 @@ export function Screen({ inst, children }) {
   );
 }
 
-export function Module({ num, name, meta, className = '', style, children }) {
+export function Module({ num, name, meta, className = '', style, children, ...rest }) {
   return (
-    <section className={`mod ${className}`} style={style}>
+    <section className={`mod ${className}`} style={style} {...rest}>
       <header className="mod-head">
         {num && <span className="num">{num}</span>}
         <span className="name">{name}</span>

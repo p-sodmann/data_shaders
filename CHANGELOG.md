@@ -13,6 +13,18 @@ if the prod compose tag or this file don't follow it. The format follows
 
 ### Added
 
+- **Systems** ([ADR-0011](docs/adr/0011-systems.md)): one display can carry several config
+  documents, such as a Pi fleet and a 3D printer, each with its own pages, Prometheus URL, undo
+  history and remembered page.
+  - The **System** plate in the header drops down the list, and `{` / `}` step through it.
+  - With the housing open, systems can be added, renamed and removed.
+  - The **overview** (`O`, `?system=overview`) shows every system's alarm lamp, counts and a
+    live station board. Press a system to open it.
+  - The list comes from the display (`localStorage["mars.systems"]`) or from
+    `/config/systems.json`.
+  - A display without a list keeps its one document, under the same keys as before. The config
+    document format does not change.
+
 - Automatic archive recovery after tab throttling, sleep, or a network interruption. Prometheus
   fills missed tape, node, and signal samples and completed Almanac minutes while live readings
   continue. A phosphor write head reveals restored traces; reduced motion skips the sweep.

@@ -1,4 +1,4 @@
-import { prepare, STORAGE_KEY } from './load.js';
+import { prepare, STORAGE_KEY, urlKey } from './load.js';
 
 // The live config document: a small external store for useSyncExternalStore
 // and the station manager.
@@ -91,8 +91,9 @@ export function createDocStore({ doc, origin = 'default', key = STORAGE_KEY, sto
       return;
     }
     writeHistory();
-    // once written, the display's own copy is what a reload finds
-    const own = key === STORAGE_KEY ? 'local' : 'url-local';
+    // once written, the display's own copy is what a reload finds: a link's
+    // copy lives under mars.config@<url>, a system's under its own key
+    const own = key.startsWith(urlKey('')) ? 'url-local' : 'local';
     if (origin !== own) {
       origin = own;
       refreshMeta();
@@ -165,6 +166,19 @@ export function createDocStore({ doc, origin = 'default', key = STORAGE_KEY, sto
         return false;
       }
       return true;
+    },
+    // Drop the document and its history from this display for good (a removed
+    // system); nothing is saved after this.
+    forget() {
+      clearTimeout(timer);
+      timer = null;
+      readOnly = true;
+      try {
+        storage?.removeItem(key);
+        storage?.removeItem(undoKey(key));
+      } catch {
+        // already gone, or storage unavailable
+      }
     },
     subscribe(fn) {
       listeners.add(fn);

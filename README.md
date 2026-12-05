@@ -42,6 +42,12 @@ The demo's [config document](deploy/config/mars.json) has the five standard page
 page for both stations and one for every station. Keys `1`–`7` switch between them, and `E`
 opens the service panel for editing pages and stations.
 
+To watch unrelated things on one display, such as a Pi fleet and a 3D printer, add **systems**.
+Each system is a config document with its own pages. You switch between them with the
+**System** plate in the header or `{` / `}`, and `O` shows the overview of all systems. Press a
+system's module on the overview to open it ([web/README.md](web/README.md#systems),
+[ADR-0011](docs/adr/0011-systems.md)).
+
 | | |
 |---|---|
 | [![Tape](docs/img/page-1.jpg)](docs/img/page-1.jpg) **1 Tape**: four hours of P50 as a tape archive, load, nodes, the readouts and the event log | [![Orbit](docs/img/page-2.jpg)](docs/img/page-2.jpg) **2 Orbit**: service topology, per-node latency, the request pipeline by stage, caution & warning rules, sampled requests |
