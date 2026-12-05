@@ -4,6 +4,7 @@ import { STALE_AFTER } from '../telemetry.js';
 import { region } from '../regions.js';
 import { chunks, pool, sel } from './client.js';
 import { defaultSlo } from './discover.js';
+import { CONTAINERS_QUERY, parseContainers } from '../containers.js';
 
 // The live side of a Prometheus station: one instant query per second for all
 // of the station's `mars:*` series, mapped to a telemetry frame as ADR-0003
@@ -25,6 +26,7 @@ import { defaultSlo } from './discover.js';
 const POLL_MS = 1000;
 const EXEMPLAR_EVERY = 5;
 const ALERTS_EVERY = 10;
+const CONTAINERS_EVERY = 5; // ADR-0013: raw series, outside the 1 s live query
 // Prometheus range queries are cut into chunks of at most this many points
 // (one hour at 1 s, well under its 11,000-point cap), and at most this many
 // run at once per backfill.
@@ -217,6 +219,12 @@ export function createPrometheusSource({ client, station, profile, onOverflow = 
     store.setExternal([...firing.values()]);
   }
 
+  async function checkContainers(token) {
+    const result = await client.query(CONTAINERS_QUERY(station));
+    if (!running || token !== generation) return;
+    store.setContainers(parseContainers(result, now()));
+  }
+
   async function poll(push, token) {
     if (busy) return; // Prometheus is slow: never queue polls up behind each other
     busy = true;
@@ -225,6 +233,7 @@ export function createPrometheusSource({ client, station, profile, onOverflow = 
       const side = [];
       if (tick % EXEMPLAR_EVERY === 0) side.push(sampleRequests(Math.floor(now()), token).catch(() => {}));
       if (tick % ALERTS_EVERY === 1) side.push(checkAlerts(token).catch(() => {}));
+      if (tick % CONTAINERS_EVERY === 2) side.push(checkContainers(token).catch(() => {}));
       const result = await client.query(`{__name__=~"mars:.+",station=${JSON.stringify(station)}}`);
       await Promise.all(side);
       if (!running || token !== generation) return;

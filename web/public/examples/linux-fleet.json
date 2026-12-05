@@ -295,6 +295,42 @@
           "options": {}
         }
       ]
+    },
+    {
+      "id": "docker",
+      "name": "Docker",
+      "panels": [
+        {
+          "id": "containers",
+          "type": "containers",
+          "station": "fleet",
+          "x": 0,
+          "y": 0,
+          "w": 8,
+          "h": 8,
+          "options": {}
+        },
+        {
+          "id": "dockerlog",
+          "type": "log",
+          "station": "fleet",
+          "x": 8,
+          "y": 0,
+          "w": 4,
+          "h": 4,
+          "options": {}
+        },
+        {
+          "id": "dockernodes",
+          "type": "matrix",
+          "station": "fleet",
+          "x": 8,
+          "y": 4,
+          "w": 4,
+          "h": 4,
+          "options": {}
+        }
+      ]
     }
   ]
 }

@@ -13,6 +13,18 @@ if the prod compose tag or this file don't follow it. The format follows
 
 ### Added
 
+- **Docker containers of a Linux host** ([ADR-0013](docs/adr/0013-containers.md)): mars-agent
+  reads the Docker Engine API through a socket proxy (`docker-proxy` in `agent/compose.yaml`,
+  GET only) and pushes `mars_container_*` series.
+  - Per container: state, health, restarts, uptime, CPU, memory, Compose project and service.
+  - **Current version**, two checks: local (pulled but not recreated) and registry (a newer
+    image upstream, every 6 h, anonymous `HEAD` requests).
+  - New instrument **Containers** (`containers`), grouped by Compose project, with `✓`, `L` and
+    `R` version marks. The **Linux host** and **Fleet** presets get a **Docker** page, and the
+    overview tile counts `n/m containers ok`.
+  - Containers that stop, crash, turn unhealthy or fall behind are logged.
+  - New agent settings `MARS_DOCKER_URL` and `MARS_REGISTRY_EVERY`.
+
 - **Systems on the server** ([ADR-0012](docs/adr/0012-systems-database.md)): mars-gateway keeps
   the systems a display shows, and its keys, in SQLite (`/data/mars.db`; `keys.json` is imported
   once). Every display of a server shows the same systems, and nothing a browser saved

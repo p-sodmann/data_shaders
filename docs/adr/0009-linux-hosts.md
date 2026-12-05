@@ -81,3 +81,9 @@ And for the topology: one station per fleet with each host as a node, or one sta
   at start).
 - Endpoints, stages, regions and exemplars are HTTP only: the Sweep page, the pipeline and the
   trace stay empty for a host station, so the example has no such panels.
+
+## Note, 2026-12-05
+
+[ADR-0013](0013-containers.md) adds the host's Docker containers as raw `mars_container_*`
+series next to the host's frame fields. They don't fill the HTTP-shaped slots; the display reads
+them on its own.

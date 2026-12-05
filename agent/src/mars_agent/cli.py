@@ -18,6 +18,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+from . import docker as containers
 from ._version import __version__
 from .exposition import render
 from .host import DEFAULT_IGNORE, Host
@@ -29,24 +30,34 @@ STATION = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 
 
-def handler(host: Host, station: str) -> type[BaseHTTPRequestHandler]:
+def body(host: Host, station: str, docker: containers.Docker | None = None) -> str:
+    """The host's readings, then its containers' (ADR-0013) if Docker is watched."""
+    text = render(station, __version__, host.read())
+    if docker is not None:
+        text += containers.render(station, docker.snapshot())
+    return text
+
+
+def handler(
+    host: Host, station: str, docker: containers.Docker | None = None
+) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 (http.server's name)
             # /metrics/ and /metrics?… are /metrics too: a scrape job's metrics_path or a
             # proxy may add either, and a 404 there reads as a dead host on the display.
             path = urlsplit(self.path).path.rstrip("/")
             if path == "/metrics":
-                body, ctype = render(station, __version__, host.read()).encode(), CONTENT_TYPE
+                payload, ctype = body(host, station, docker).encode(), CONTENT_TYPE
             elif path == "/healthz":
-                body, ctype = b"ok\n", "text/plain"
+                payload, ctype = b"ok\n", "text/plain"
             else:
                 self.send_error(404)
                 return
             self.send_response(200)
             self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(payload)
 
         def log_message(self, *_):
             pass  # one scrape a second would flood the log
@@ -138,6 +149,21 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         metavar="REGEX",
         help="interfaces left out of the packet count (MARS_IGNORE_INTERFACES)",
     )
+    p.add_argument(
+        "--docker-url",
+        default=env("MARS_DOCKER_URL", ""),
+        metavar="URL",
+        help="Docker Engine API to read containers from, GET only: http://127.0.0.1:2375 (the "
+        "socket proxy) or unix:///var/run/docker.sock; empty reports none (MARS_DOCKER_URL)",
+    )
+    p.add_argument(
+        "--registry-every",
+        type=float,
+        default=float(env("MARS_REGISTRY_EVERY", str(6 * 3600))),
+        metavar="SECONDS",
+        help="how often each image's registry is asked for a newer one; 0 never "
+        "(MARS_REGISTRY_EVERY, default 6 h)",
+    )
     p.add_argument("--version", action="version", version=__version__)
     args = p.parse_args(argv)
     if not STATION.match(args.station):
@@ -146,6 +172,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         p.error("MARS_PUSH_URL needs MARS_PUSH_KEY (make one on the display: E → Keys)")
     if args.push_interval <= 0:
         p.error("push interval must be above 0")
+    if args.docker_url:
+        try:
+            containers.Engine(args.docker_url)
+        except ValueError as e:
+            p.error(str(e))
     return args
 
 
@@ -169,6 +200,15 @@ def main(argv: list[str] | None = None) -> int:
     host = Host(args.proc, args.rootfs, args.ignore_interfaces)
     for what in host.missing():
         print(f"mars-agent: can't read {what}", file=sys.stderr)
+    docker = None
+    if args.docker_url:
+        registry = containers.Registry() if args.registry_every > 0 else None
+        docker = containers.Docker(
+            containers.Engine(args.docker_url), registry, registry_every=args.registry_every
+        )
+        docker.start()
+        checks = f", registry checks every {args.registry_every:g} s" if registry else ""
+        print(f"mars-agent: containers from {args.docker_url}{checks}", file=sys.stderr)
     # As PID 1 in a container, Python would ignore SIGTERM and `docker stop` would wait 10 s.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     if args.push_url:
@@ -183,11 +223,11 @@ def main(argv: list[str] | None = None) -> int:
             push(
                 url,
                 args.push_key,
-                lambda: render(args.station, __version__, host.read()).encode(),
+                lambda: body(host, args.station, docker).encode(),
                 args.push_interval,
             )
         return 0
-    server = serve(args.host, args.port, handler(host, args.station))
+    server = serve(args.host, args.port, handler(host, args.station, docker))
     where = args.host if ":" not in args.host else f"[{args.host}]"
     print(
         f"mars-agent {__version__}: station {args.station}, "

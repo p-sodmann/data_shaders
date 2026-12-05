@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { REGISTRY, resolveOptions } from '../instruments/registry.js';
 import { Module, Screen } from './device.jsx';
 import { systemName } from '../config/systems.js';
-import { useDeviceAlerts, useStations, useWorstState } from './hooks.js';
+import { useContainerCaption, useDeviceAlerts, useStations, useWorstState } from './hooks.js';
 
 // The overview (ADR-0011): every system at a glance, one module each on the
 // deck grid. A module carries the system's alarm lamp, its counts and a live
@@ -45,7 +45,8 @@ function SystemTile({ system, num, style, onOpen }) {
   // built once per system: the board reads the manager's live station list every frame
   const inst = useMemo(() => REGISTRY.stationBoard.create(system.manager.device, resolveOptions(REGISTRY.stationBoard, {})), [system.manager]);
   const nodes = list.reduce((n, s) => n + (s.store.hostCount ?? 0), 0);
-  const counts = `${list.length === 1 ? '1 station' : `${list.length} stations`} · ${nodes} nodes`;
+  const docker = useContainerCaption(list);
+  const counts = [`${list.length === 1 ? '1 station' : `${list.length} stations`}`, `${nodes} nodes`, docker].filter(Boolean).join(' · ');
   const name = systemName(system);
   const open = () => onOpen(system.id);
   return (

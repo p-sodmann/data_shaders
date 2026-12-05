@@ -62,8 +62,8 @@ A preset is code in the web, not data: `{ id, name, description, feed, stations(
 pages(system) }`. `feed` is `push` (needs a key), `pull` (names a Prometheus station) or `sim`.
 The first presets:
 
-- `linux-host`: one host running mars-agent; the four pages of `linux-fleet.json`
-  (Fleet, Nodes, Signal, Almanac). This is what paperless runs today.
+- `linux-host`: one host running mars-agent; the pages of `linux-fleet.json`
+  (Fleet, Nodes, Signal, Almanac, and Docker since [ADR-0013](0013-containers.md)). This is what paperless runs today.
 - `fleet`: the same pages for several hosts pushing with one key, so one station has many
   nodes.
 - `service`: a service instrumented with mars-probe; the five standard pages

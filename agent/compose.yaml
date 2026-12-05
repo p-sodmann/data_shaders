@@ -25,6 +25,10 @@ services:
       MARS_STATION: ${MARS_STATION:-fleet}
       MARS_AGENT_PORT: ${MARS_AGENT_PORT:-9110}
       MARS_ROOTFS: /host
+      # Containers (ADR-0013), through the proxy below: GET on containers and images only.
+      # Empty turns them off; MARS_REGISTRY_EVERY=0 stops the checks for newer images.
+      MARS_DOCKER_URL: ${MARS_DOCKER_URL-http://127.0.0.1:2375}
+      MARS_REGISTRY_EVERY: ${MARS_REGISTRY_EVERY:-21600}
     volumes:
       # Only for the disk use of the host's root filesystem (statvfs); read-only.
       - /:/host:ro,rslave
@@ -34,4 +38,25 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+    restart: unless-stopped
+    depends_on:
+      - docker-proxy
+
+  # The Docker socket is effectively root on this host, so the agent never gets it: this proxy
+  # passes GET requests on containers and images and refuses everything else (ADR-0013). It
+  # listens on localhost only, where the agent (host networking) reaches it.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      POST: 0
+      # the proxy's own defaults also allow these read-only endpoints
+      PING: 1
+      VERSION: 1
+      EVENTS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:2375:2375"
     restart: unless-stopped

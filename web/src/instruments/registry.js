@@ -18,6 +18,7 @@ import { createBudget, createBurnRate } from './budget.js';
 import { createStationBoard } from './board.js';
 import { createStationRadar } from './stationradar.js';
 import { createStationStrands } from './strands.js';
+import { createContainers, containerMeta } from './containers.js';
 import { stationCount } from './stations.js';
 import { TapeOverlay } from './overlays/tape.jsx';
 import { WaterfallOverlay } from './overlays/waterfall.jsx';
@@ -127,6 +128,16 @@ export const REGISTRY = Object.freeze({
   radar: entry({ name: 'Proximity', reads: 'Endpoints closing on their SLO, as range', meta: 'Endpoints · range = headroom to SLO', create: createRadar, needs: ['endpoints'], minW: 3, minH: 3, defaultSize: [5, 6] }),
   ground: entry({ name: 'Ground track', reads: 'Where traffic comes from, on a world map', meta: 'Traffic origins · centre of traffic, 4 h', create: createGroundTrack, needs: ['regions'], minW: 4, minH: 3, defaultSize: [7, 6] }),
   contacts: entry({ name: 'Contacts', reads: 'Endpoints nearest their limits, as a list', meta: contactMeta, create: createContacts, needs: ['endpoints'], minW: 4, defaultSize: [6, 2] }),
+  containers: entry({
+    name: 'Containers',
+    reads: "A Linux host's Docker containers: state, version, CPU, memory",
+    meta: ({ station }) => containerMeta(station.store.containers),
+    create: createContainers,
+    minW: 4,
+    minH: 3,
+    defaultSize: [8, 8],
+    options: { group: { type: 'enum', values: ['project', 'flat'], default: 'project', label: 'Group' } },
+  }),
   origins: entry({ name: 'Origins', reads: 'Client regions with RTT and error rate', meta: 'Client regions · RTT ms · err %', create: createOrigins, needs: ['regions'], minW: 4, defaultSize: [6, 2] }),
 
   // page 4: signal

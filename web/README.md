@@ -99,8 +99,14 @@ them last, under *All stations at once*.
 page on 16 simulated stations (`?config=/examples/sixteen-stations.json`).
 [public/examples/linux-fleet.json](public/examples/linux-fleet.json) watches a fleet of Linux
 hosts running [mars-agent](../agent/README.md), one station `fleet` with a node per host, on
-four pages: Fleet, Nodes, Signal, Almanac (`?config=/examples/linux-fleet.json`; needs
+five pages: Fleet, Nodes, Signal, Almanac, Docker (`?config=/examples/linux-fleet.json`; needs
 Prometheus, see [ADR-0009](../docs/adr/0009-linux-hosts.md) for what each slot reads).
+
+### Docker containers
+
+| Type | Instrument | Reads as |
+|---|---|---|
+| `containers` | **Containers** | A Linux host's Docker containers ([ADR-0013](../docs/adr/0013-containers.md)), grouped by Compose project (option `group`: `project` or `flat`). A project's line carries its worst state and how many of its containers are ok. A container's line: lamp (ok running; warn starting, restarting, unhealthy, paused or outdated; crit exited ≠ 0 or dead; dim exited 0 or created), name, uptime or why it isn't running, restarts, CPU (100 % = one core), memory, and a version mark: `✓` current, `L` pulled but not recreated, `R` newer in its registry, blank unknown. Read from the raw `mars_container_*` series every 5 s; changes go to the event log. |
 
 Colour is a signal, never decoration: mint is nominal, amber is warn, orange is critical.
 
@@ -250,7 +256,7 @@ display, and a change on one display reaches the others within 10 s.
   lights once the host pushes. An empty server always shows the tile, and offers this
   browser's old layouts (`mars.config`, `mars.config#<id>`) for import.
 - **Presets** ([src/config/presets.js](src/config/presets.js)): **Linux host** (one machine
-  running mars-agent: the Fleet, Nodes, Signal and Almanac pages of
+  running mars-agent: the Fleet, Nodes, Signal, Almanac and Docker pages of
   [linux-fleet.json](public/examples/linux-fleet.json)), **Fleet** (the same, several hosts on
   one key), **Service** (mars-probe: the five standard pages) and **Demo** (simulated).
 - **Editing** a system's pages or stations stores them for that system; **Preset pages** on the

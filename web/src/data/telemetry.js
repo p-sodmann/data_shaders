@@ -1,6 +1,7 @@
 import { ROWS, ROW_SECONDS, HIST, TRACK_STEP } from '../config.js';
 import { RECOVERY_MS } from './recovery.js';
 import { toVec, fromVec } from './geo.js';
+import { containerChanges } from './containers.js';
 
 // The telemetry store: owns the tape archive (one Float32Array per 10-minute
 // row, interleaved [latency, errorRate] per second, -1 = no data), derives
@@ -115,6 +116,9 @@ export function createTelemetry({ profile, hostCount, now, kind, getSpeed, caps 
     status: 'NOMINAL',
     stale: false,
     external: [],
+    // Docker containers of a Linux host (ADR-0013), from data/containers.js; null
+    // until the source has read them once, [] for a host without any
+    containers: null,
     stateSince: null,
     pending: null,
     pendingSince: 0,
@@ -531,6 +535,12 @@ export function createTelemetry({ profile, hostCount, now, kind, getSpeed, caps 
       s.external = list;
       refreshStatus();
       makeSnapshot();
+      listeners.forEach((fn) => fn());
+    },
+    // the station's containers, parsed; logs what changed since the last list
+    setContainers(list, t = now()) {
+      for (const [level, text] of containerChanges(s.containers, list)) log(t, level, text);
+      s.containers = list;
       listeners.forEach((fn) => fn());
     },
     // push a batch without logging; `after` sees each sample once it is applied

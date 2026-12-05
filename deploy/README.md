@@ -48,7 +48,7 @@ docker compose -f deploy/compose.yaml --profile demo down      # add -v to drop 
 
 `demo-host` reports the VM the containers run in as a one-node fleet. To see it, open
 <http://localhost:8080/?config=/examples/linux-fleet.json> (pages Fleet, Nodes, Signal,
-Almanac). The load comes mostly from the VM's disk use.
+Almanac, Docker; the demo agent has no Docker proxy, so Docker stays empty). The load comes mostly from the VM's disk use.
 
 ## Your own servers
 
@@ -130,6 +130,10 @@ curl -s localhost:8080/prom/api/v1/targets          # the same, through MARS
 `docker compose -f agent/compose.yaml up -d`, and load
 [web/public/examples/linux-fleet.json](../web/public/examples/linux-fleet.json) (`?config=` or
 as `site/config/mars.json`). A host station must not share its name with a service.
+
+The agent's compose file also starts `docker-proxy`, a read-only view of the host's Docker API
+on `127.0.0.1:2375`, so the system's **Docker** page lists its containers
+([ADR-0013](../docs/adr/0013-containers.md)). `MARS_DOCKER_URL=` in `agent/.env` turns it off.
 
 ### Remote servers
 

@@ -582,9 +582,37 @@ async function checkSystems(browser) {
 // /api/systems: an empty server offers Add system (and this browser's old layout, which
 // doesn't override it); a Linux host system comes with its key, opens on its preset's pages
 // after the overview, and a rename made on another display shows up here.
+// Docker containers of the smoke's Linux host (ADR-0013), as the agent pushes them.
+function containerSeries(station) {
+  const now = Date.now() / 1000;
+  const out = [];
+  const add = (name, labels, v) => out.push({ metric: { __name__: `mars_container_${name}`, station, instance: station, ...labels }, value: [now, String(v)] });
+  for (const [container, project, state, extra] of [
+    ['paperless-webserver-1', 'paperless', 'running', { health: 'healthy', local: 1, registry: 1 }],
+    ['paperless-broker-1', 'paperless', 'running', { local: 0, registry: 1 }],
+    ['ironweaver-db-1', 'ironweaver', 'exited', { exit: 255, local: 1 }],
+    ['traefik', '', 'running', { local: 1, registry: 0 }],
+  ]) {
+    const l = { container, project, service: container.split('-')[1] ?? container };
+    add('info', { ...l, image: 'img:1', state, health: extra.health ?? 'none' }, 1);
+    add('started_seconds', l, now - 3 * 3600);
+    add('restarts_total', l, 0);
+    if (extra.exit != null) add('exit_code', l, extra.exit);
+    for (const check of ['local', 'registry']) if (extra[check] != null) add('image_current', { ...l, check }, extra[check]);
+    if (state === 'running') add('cpu_ratio', l, 0.12), add('memory_bytes', l, 180 * 2 ** 20);
+  }
+  return out;
+}
+
 async function checkServerSystems(browser) {
   const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
-  await context.route('**/prom/**', recordedProm);
+  await context.route('**/prom/**', (route) => {
+    const q = new URL(route.request().url()).searchParams.get('query') ?? '';
+    const m = q.match(/^\{__name__=~"mars_container_\.\+",station="([^"]+)"\}$/);
+    if (!m) return recordedProm(route);
+    const body = { status: 'success', data: { resultType: 'vector', result: containerSeries(m[1]) } };
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
+  });
   const page = await context.newPage();
   const errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(`console.error: ${m.text()}`));
@@ -642,12 +670,22 @@ async function checkServerSystems(browser) {
   await page.waitForTimeout(500);
   expect((await plates()).some((p) => p.startsWith('PAPERLESS')) && (await plates()).includes('02 FLEET'), `added system opened: ${(await plates()).join(' | ')}`);
   const keys = await text(page, '.ft .key');
-  expect(['Overview', 'Fleet', 'Nodes', 'Signal', 'Almanac'].every((k, i) => keys[i]?.includes(k)), `system keys: ${keys.slice(0, 5).join(' | ')}`);
+  expect(['Overview', 'Fleet', 'Nodes', 'Signal', 'Almanac', 'Docker'].every((k, i) => keys[i]?.includes(k)), `system keys: ${keys.slice(0, 6).join(' | ')}`);
   await page.screenshot({ path: join(SNAPSHOTS, 'server-system.png') });
+
+  // the Docker page: the containers table, fed every 5 s
+  await page.keyboard.press('6');
+  await page.waitForTimeout(6000);
+  expect((await plates()).includes('06 DOCKER'), `Docker page: ${(await plates()).join(' | ')}`);
+  const metas = await text(page, '.mod-head .meta');
+  expect(metas.includes('Docker · 1/4 ok'), `containers caption: ${metas.join(' | ')}`);
+  await page.screenshot({ path: join(SNAPSHOTS, 'server-docker.png') });
 
   await page.keyboard.press('1');
   await page.waitForTimeout(300);
   expect((await text(page, '.systile .mod-head .name')).join('|') === 'Paperless', 'key 1 did not show the overview with the new system');
+  const tile = (await text(page, '.systile .mod-head .meta')).join('|');
+  expect(tile.includes('1/4 containers ok'), `overview tile: ${tile}`);
 
   // another display renames it; the next poll brings it here
   systems = systems.map((s) => ({ ...s, name: 'Attic Pi', rev: s.rev + 1 }));
@@ -751,7 +789,7 @@ async function main() {
       console.log('✗ server systems');
       for (const e of server) console.log(`    ${e}`);
     } else {
-      console.log('✓ server systems  empty server offers Add system and the import; Linux host with key; preset pages after the overview; rename from another display → snapshots/server-*.png');
+      console.log('✓ server systems  empty server offers Add system and the import; Linux host with key; preset pages after the overview; Docker page; rename from another display → snapshots/server-*.png');
     }
     checks++;
     const systems = await checkSystems(browser);

@@ -300,14 +300,14 @@ On the display computer, open a web browser and go to:
 http://localhost:8080/?config=/examples/linux-fleet.json
 ```
 
-✅ You see the MARS device with **FLEET-01** at the top and four pages: **Fleet**, **Nodes**,
-**Signal**, **Almanac**. The tape starts filling in after a few seconds.
+✅ You see the MARS device with **FLEET-01** at the top and five pages: **Fleet**, **Nodes**,
+**Signal**, **Almanac**, **Docker**. The tape starts filling in after a few seconds.
 
 Useful keys:
 
 | Key | What it does |
 |---|---|
-| **1** – **4** | switch between the four pages |
+| **1** – **5** | switch between the five pages |
 | **F** | full screen (press again or **Esc** to leave) |
 | **A** | flip through the pages by itself |
 | **E** | the service panel, to change things; **Esc** closes it |

@@ -52,3 +52,20 @@ export function useDeviceAlerts(manager) {
     return a ? a.external.length > 0 : null;
   });
 }
+
+// "n/m containers ok" over a system's stations (ADR-0013), or '' without any.
+export function useContainerCaption(list) {
+  const subscribe = useCallback(
+    (fn) => {
+      const offs = list.map((s) => s.store.subscribe(fn));
+      return () => offs.forEach((off) => off());
+    },
+    [list],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    const all = list.flatMap((s) => s.store.containers ?? []);
+    if (!all.length) return '';
+    const ok = all.filter((c) => c.level === 0).length;
+    return `${ok}/${all.length} containers ok`;
+  });
+}

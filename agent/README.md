@@ -96,6 +96,25 @@ The display's slots are HTTP-shaped, so a host fills them like this:
 The example's thresholds (warn 1 ms, crit 3 ms, memory stall 2 % / 10 %, saturation 80 % /
 92 %) are starting points; tune them on the station's *Settings* plate.
 
+## Docker containers
+
+With `MARS_DOCKER_URL` set the agent also reports the host's Docker containers
+([ADR-0013](../docs/adr/0013-containers.md)): state, health, restarts, CPU, memory, Compose
+project and service, and whether each runs the current image. `agent/compose.yaml` does this
+through a `docker-proxy` service ([docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy)
+on `127.0.0.1:2375`, GET on containers and images only), so the agent itself never sees the
+Docker socket. Set `MARS_DOCKER_URL=` (empty) in `agent/.env` to turn it off.
+
+Two version checks:
+
+- **local** (every 5 s): the container runs the image its tag points to on this host. Reads 0
+  after a `docker pull` until the container is recreated (`L` on the display).
+- **registry** (every `MARS_REGISTRY_EVERY` seconds per image, 6 h by default): a `HEAD` of the
+  tag's manifest at its registry, anonymous. Reads 0 when a newer image is published (`R`).
+  Locally built images and digest-pinned ones are left out.
+
+The **Linux host** and **Fleet** presets show them on the **Docker** page.
+
 ## Settings
 
 | Variable | Option | Default | |
@@ -109,6 +128,8 @@ The example's thresholds (warn 1 ms, crit 3 ms, memory stall 2 % / 10 %, saturat
 | `MARS_AGENT_HOST` | `--host` | every address | IPv6 and IPv4 together (IPv4 alone where IPv6 is off); `0.0.0.0` is IPv4 only |
 | `MARS_ROOTFS` | `--rootfs` | `/` | the compose file sets `/host` |
 | `MARS_PROC` | `--proc` | `/proc` | |
+| `MARS_DOCKER_URL` | `--docker-url` | – (compose: `http://127.0.0.1:2375`) | the Docker Engine API, `http://…` or `unix:///var/run/docker.sock`; unset, no containers |
+| `MARS_REGISTRY_EVERY` | `--registry-every` | `21600` | seconds between registry checks per image; `0` turns them off |
 | `MARS_IGNORE_INTERFACES` | `--ignore-interfaces` | loopback, `veth*`, `docker*`, `br-*`, … | regex of interfaces left out of the packet count |
 
 `mars-agent --healthcheck` (the compose healthcheck) exits 0 if the running agent pushed in

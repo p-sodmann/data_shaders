@@ -53,6 +53,7 @@ Linux host + mars-agent  ──push──►                       deploy/)
 | 13 | [Linux host agent and fleet example](steps/13-host-agent.md) | agent, probe, web | 12 |
 | 14 | [Push with keys](steps/14-push-gateway.md) | gateway, agent, probe, web, deploy | 13 |
 | 15 | [Systems in the database, presets](steps/15-systems-database.md) | gateway, web, deploy | 14 |
+| 16 | [Docker containers of a Linux host](steps/16-containers.md) | agent, web | 15 |
 
 Steps 01–03 (Python and deploy) and 04–06 (web) are independent, so the two tracks can run
 in parallel. Step 07 is where they join.
