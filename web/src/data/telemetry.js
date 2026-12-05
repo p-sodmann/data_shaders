@@ -461,7 +461,14 @@ export function createTelemetry({ profile, hostCount, now, kind, getSpeed, caps 
     markRecovery(from, to, count) {
       if (count < 3) return;
       const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      s.recovery = { from, to, count, at: performance.now(), duration: reduced ? 0 : RECOVERY_MS };
+      const at = performance.now(), run = s.recovery;
+      // A backfill that lands while a sweep is still running joins it, so a few late
+      // seconds don't restart the sweep over just their own small range.
+      if (!reduced && run?.duration && at < run.at + run.duration) {
+        s.recovery = { ...run, from: Math.min(run.from, from), to: Math.max(run.to, to), count: run.count + count };
+      } else {
+        s.recovery = { from, to, count, at, duration: reduced ? 0 : RECOVERY_MS };
+      }
       log(now(), 0, `ARCHIVE SYNC ${count}S RESTORED`);
       notify();
     },

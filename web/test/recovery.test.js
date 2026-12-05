@@ -63,6 +63,18 @@ describe('archive restoration', () => {
     expect(store.latencyAt(NOW - 1)).toBe(12);
   });
 
+  it('folds a late backfill into a running sweep instead of restarting it', () => {
+    const store = makeStore();
+    store.push(sample(NOW));
+    store.markRecovery(NOW - 700, NOW - 20, 681);
+    const { at } = store.recovery;
+    store.markRecovery(NOW - 11, NOW - 1, 11);
+    expect(store.recovery).toMatchObject({ from: NOW - 700, to: NOW - 1, count: 692, at });
+    vi.spyOn(performance, 'now').mockReturnValue(at + RECOVERY_MS + 1);
+    store.markRecovery(NOW - 5, NOW - 3, 3);
+    expect(store.recovery).toMatchObject({ from: NOW - 5, to: NOW - 3, count: 3 });
+  });
+
   it('deduplicates visibility/focus cleanup and ignores hidden wakeups', () => {
     const target = new EventTarget(), doc = new EventTarget();
     doc.visibilityState = 'hidden';
