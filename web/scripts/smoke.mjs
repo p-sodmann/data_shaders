@@ -41,9 +41,12 @@ function build() {
 }
 
 async function startPreview() {
+  // Its own process group: npx runs vite as a child, and killing npx alone leaves vite holding
+  // the pipes open, so this script would never exit (stopPreview kills the group).
   const proc = spawn(npx, ['vite', 'preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
   });
   let log = '';
   proc.stdout.on('data', (d) => (log += d));
@@ -56,8 +59,17 @@ async function startPreview() {
     } catch {}
     await new Promise((r) => setTimeout(r, 100));
   }
-  proc.kill();
+  stopPreview(proc);
   throw new Error(`vite preview did not come up on ${BASE}:\n${log}`);
+}
+
+function stopPreview(proc) {
+  try {
+    if (process.platform === 'win32') proc.kill();
+    else process.kill(-proc.pid, 'SIGTERM');
+  } catch {
+    // already gone
+  }
 }
 
 // The two-station example document (public/examples/two-stations.json): its pages and their
@@ -646,13 +658,14 @@ async function main() {
     }
   } finally {
     await browser.close();
-    preview.kill();
+    stopPreview(preview);
   }
   if (failed) {
     console.log(`smoke: ${failed} of ${checks} checks failed`);
     process.exit(1);
   }
   console.log('smoke: ok');
+  process.exit(0); // nothing may keep the run waiting once every check passed
 }
 
 main().catch((e) => {
