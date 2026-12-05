@@ -592,6 +592,8 @@ function containerSeries(station) {
     ['paperless-broker-1', 'paperless', 'running', { local: 0, registry: 1 }],
     ['ironweaver-db-1', 'ironweaver', 'exited', { exit: 255, local: 1 }],
     ['traefik', '', 'running', { local: 1, registry: 0 }],
+    // enough of them that the table has to scroll
+    ...Array.from({ length: 18 }, (_, i) => [`snape-worker-${i + 1}`, 'snape', 'running', { local: 1 }]),
   ]) {
     const l = { container, project, service: container.split('-')[1] ?? container };
     add('info', { ...l, image: 'img:1', state, health: extra.health ?? 'none' }, 1);
@@ -678,14 +680,21 @@ async function checkServerSystems(browser) {
   await page.waitForTimeout(6000);
   expect((await plates()).includes('06 DOCKER'), `Docker page: ${(await plates()).join(' | ')}`);
   const metas = await text(page, '.mod-head .meta');
-  expect(metas.includes('Docker · 1/4 ok'), `containers caption: ${metas.join(' | ')}`);
+  expect(metas.includes('Docker · 19/22 ok'), `containers caption: ${metas.join(' | ')}`);
   await page.screenshot({ path: join(SNAPSHOTS, 'server-docker.png') });
+  // 26 lines don't fit: the list scrolls after holding at the top
+  const panel = page.locator('.panel', { has: page.locator('.mod-head .name', { hasText: 'Containers' }) }).first();
+  const before = await panel.screenshot();
+  await page.waitForTimeout(5000);
+  const after = await panel.screenshot();
+  expect(!before.equals(after), 'the containers list did not scroll');
+  await page.screenshot({ path: join(SNAPSHOTS, 'server-docker-scrolled.png') });
 
   await page.keyboard.press('1');
   await page.waitForTimeout(300);
   expect((await text(page, '.systile .mod-head .name')).join('|') === 'Paperless', 'key 1 did not show the overview with the new system');
   const tile = (await text(page, '.systile .mod-head .meta')).join('|');
-  expect(tile.includes('1/4 containers ok'), `overview tile: ${tile}`);
+  expect(tile.includes('19/22 containers ok'), `overview tile: ${tile}`);
 
   // another display renames it; the next poll brings it here
   systems = systems.map((s) => ({ ...s, name: 'Attic Pi', rev: s.rev + 1 }));
@@ -789,7 +798,7 @@ async function main() {
       console.log('✗ server systems');
       for (const e of server) console.log(`    ${e}`);
     } else {
-      console.log('✓ server systems  empty server offers Add system and the import; Linux host with key; preset pages after the overview; Docker page; rename from another display → snapshots/server-*.png');
+      console.log('✓ server systems  empty server offers Add system and the import; Linux host with key; preset pages after the overview; Docker page, scrolling; rename from another display → snapshots/server-*.png');
     }
     checks++;
     const systems = await checkSystems(browser);

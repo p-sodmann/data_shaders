@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONTAINERS_QUERY, parseContainers, containerChanges, containerCounts, C_OK, C_WARN, C_CRIT, C_OFF } from '../src/data/containers.js';
-import { containerLines, uptime, bytes, containerMeta, worst } from '../src/instruments/containers.js';
+import { containerLines, uptime, bytes, containerMeta, worst, scrollOffset } from '../src/instruments/containers.js';
 import { createTelemetry } from '../src/data/telemetry.js';
 import { createProfile } from '../src/station/profile.js';
 import { REGISTRY } from '../src/instruments/registry.js';
@@ -137,5 +137,23 @@ describe('containers instrument', () => {
     const pages = PRESETS['linux-host'].pages({ id: 'pi' });
     const docker = pages.find((p) => p.id === 'docker');
     expect(docker.panels.find((q) => q.type === 'containers')).toMatchObject({ station: 'pi', w: 8, h: 8 });
+  });
+
+  it('scrolls: holds at the top and at each project, glides between, loops', () => {
+    const opts = { holdTop: 4000, holdHead: 1000, speed: 0.01 }; // 10 dots/s
+    const stops = [0, 24]; // a second project three lines down
+    const period = 48;
+    // cycle: hold 4 s, 24 dots in 2.4 s, hold 1 s, 24 dots in 2.4 s = 9.8 s
+    expect(scrollOffset(0, stops, period, opts)).toBe(0);
+    expect(scrollOffset(3999, stops, period, opts)).toBe(0);
+    expect(scrollOffset(5200, stops, period, opts)).toBeCloseTo(12);
+    expect(scrollOffset(6400, stops, period, opts)).toBe(24);
+    expect(scrollOffset(7399, stops, period, opts)).toBe(24);
+    expect(scrollOffset(8600, stops, period, opts)).toBeCloseTo(36);
+    expect(scrollOffset(9800, stops, period, opts)).toBe(0); // round again
+    expect(scrollOffset(9800 + 5200, stops, period, opts)).toBeCloseTo(12);
+    // reduced motion: no glide, it jumps from stop to stop
+    expect(scrollOffset(4500, stops, period, opts, true)).toBe(24);
+    expect(scrollOffset(5100, stops, period, opts, true)).toBe(0);
   });
 });

@@ -41,8 +41,10 @@ export function createDotMatrix({ layout, draw, crt }) {
   let bits = new Uint8Array(0);
   let gw = 0, gh = 0;
 
+  // rows outside [clipTop, clipBottom) are left alone: api.clip(top, bottom); api.clip() resets
+  let clipTop = 0, clipBottom = Infinity;
   const dot = (x, y, c) => {
-    if (x >= 0 && y >= 0 && x < gw && y < gh) bits[y * gw + x] = c;
+    if (x >= 0 && y >= clipTop && x < gw && y < gh && y < clipBottom) bits[y * gw + x] = c;
   };
   const api = {
     get w() {
@@ -52,6 +54,10 @@ export function createDotMatrix({ layout, draw, crt }) {
       return gh;
     },
     dot,
+    clip(top = 0, bottom = Infinity) {
+      clipTop = Math.max(0, top);
+      clipBottom = bottom;
+    },
     // draws a string, returns the x after the last glyph
     text(x, y, str, color, prop = false) {
       for (const raw of str.toUpperCase()) {
@@ -87,6 +93,7 @@ export function createDotMatrix({ layout, draw, crt }) {
         bits = new Uint8Array(gw * gh);
       }
       bits.fill(0);
+      api.clip();
       draw(api, f);
       tex.upload(gw, gh, bits);
       const pp = pitch * f.dpr;

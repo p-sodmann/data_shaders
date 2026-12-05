@@ -70,61 +70,117 @@ export const worst = (list) => {
   return l.includes(C_CRIT) ? C_CRIT : l.includes(C_WARN) ? C_WARN : l.some((v) => v === C_OK) ? C_OK : 3;
 };
 
+// The scroll (when the rows don't fit): hold at the top, glide up, stop for a
+// moment whenever a project's header reaches the top, and after the last row
+// and an end mark start over. Times in ms, distances in dots.
+export const SCROLL = { holdTop: 4000, holdHead: 1800, speed: 10 / 1000 };
+
+// The offset (0 ≤ o < period) at time t, from the dot rows the scroll stops at
+// (ascending, starting with 0). With reduced motion it jumps from stop to stop.
+export function scrollOffset(t, stops, period, { holdTop, holdHead, speed } = SCROLL, reduced = false) {
+  const seg = stops.map((at, i) => {
+    const to = stops[i + 1] ?? period;
+    return { at, hold: i === 0 ? holdTop : holdHead, move: reduced ? 0 : (to - at) / speed, to };
+  });
+  const cycle = seg.reduce((s, x) => s + x.hold + x.move, 0);
+  if (!(cycle > 0)) return 0;
+  let r = ((t % cycle) + cycle) % cycle;
+  for (const x of seg) {
+    if (r < x.hold) return x.at;
+    r -= x.hold;
+    if (r < x.move) return x.at + r * speed;
+    r -= x.move;
+  }
+  return 0;
+}
+
+const MAX_FIT = 18; // lines kept readable; more than this scroll
+const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
 export function createContainers(station, options = {}) {
   const { store } = station;
   const group = options.group !== 'flat';
-  let laidOut, lineCount = 8;
+  let cachedFor, lines = [], stops = [0];
+  const linesOf = (list) => {
+    if (list !== cachedFor) {
+      cachedFor = list;
+      lines = list?.length ? containerLines(list, group) : [];
+      stops = [0, ...lines.flatMap((ln, i) => (ln.head && i > 0 ? [i * 8] : []))];
+    }
+    return lines;
+  };
+
+  function drawLine(api, y, ln) {
+    if (ln.head) {
+      const w = worst(ln.list);
+      const ok = ln.list.filter((c) => c.level === C_OK).length;
+      api.text(4, y, ln.head.toUpperCase().slice(0, 28), COLOR[w]);
+      const tally = `${ok}/${ln.list.length}`;
+      api.text(4 + WIDTH * 6 - 6 - api.measure(tally), y, tally, w === C_OK ? 4 : COLOR[w]);
+      return;
+    }
+    const c = ln.c;
+    const col = COLOR[c.level];
+    const running = c.state === 'running';
+    const memHot = c.memoryLimit ? c.memory / c.memoryLimit : 0;
+    const [mark, markCol] = MARK[c.version] ?? ['', 4];
+    row(api, y, [
+      ['█', col],
+      [shortName(c, group), c.level === C_OK ? 1 : col],
+      [life(c), running && c.level !== C_WARN ? 4 : col],
+      [c.restarts ? Math.min(999, c.restarts) : '0', c.restarts ? 2 : 4],
+      [running && c.cpu != null ? `${Math.round(c.cpu * 100)}%` : '', c.cpu >= 0.9 ? 2 : 1],
+      [running ? (c.memory == null ? '--' : bytes(c.memory)) : '', c.memory == null ? 4 : memHot >= 0.9 ? 3 : memHot >= 0.75 ? 2 : 1],
+      [mark, markCol],
+    ]);
+  }
+
+  const HEADER = [['', 4], ['CONTAINER', 4], ['UP', 4], ['RST', 4], ['CPU', 4], ['MEM', 4], ['V', 4]];
+
   return createDotMatrix({
+    // readable text: fit the width, and the height only up to MAX_FIT lines
     layout: (w, h) => {
-      // the exact line count, so the table always fits (layout runs every frame)
-      const list = store.containers;
-      if (list !== laidOut) {
-        laidOut = list;
-        lineCount = list?.length ? containerLines(list, group).length + 1 : 8;
-      }
-      return clamp(Math.min(h / (Math.max(8, lineCount) * 8 + 5), w / (WIDTH * 6 + 10)), 1.2, 4);
+      const n = Math.max(8, Math.min(MAX_FIT, linesOf(store.containers).length + 1));
+      return clamp(Math.min(h / (n * 8 + 5), w / (WIDTH * 6 + 10)), 1.6, 4);
     },
-    draw(api) {
+    draw(api, f) {
       const list = store.containers;
       const mid = Math.floor((api.h - 7) / 2);
       if (list == null) return api.text(4, mid, 'WAITING FOR DOCKER DATA', 4);
       if (!list.length) return api.text(4, mid, 'NO CONTAINERS REPORTED', 4);
-      const lines = containerLines(list, group);
-      const room = Math.max(2, Math.floor((api.h - 3) / 8));
-      const fit = Math.min(lines.length + 1, room);
-      const y0 = Math.max(0, Math.floor((api.h - (fit * 8 - 1)) / 2));
-      const n = containerCounts(list);
-      row(api, y0, [['', 4], ['CONTAINER', 4], ['UP', 4], ['RST', 4], ['CPU', 4], ['MEM', 4], ['V', 4]]);
-      const shown = lines.length + 1 > room ? lines.slice(0, room - 2) : lines;
-      shown.forEach((ln, i) => {
-        const y = y0 + (i + 1) * 8;
-        if (ln.head) {
-          const w = worst(ln.list);
-          const ok = ln.list.filter((c) => c.level === C_OK).length;
-          api.text(4, y, `${ln.head.toUpperCase().slice(0, 28)}`, COLOR[w]);
-          const tally = `${ok}/${ln.list.length}`;
-          api.text(4 + WIDTH * 6 - 6 - api.measure(tally), y, tally, w === C_OK ? 4 : COLOR[w]);
-          return;
-        }
-        const c = ln.c;
-        const col = COLOR[c.level];
-        const running = c.state === 'running';
-        const memHot = c.memoryLimit ? c.memory / c.memoryLimit : 0;
-        const [mark, markCol] = MARK[c.version] ?? ['', 4];
-        row(api, y, [
-          ['█', col],
-          [shortName(c, group), c.level === C_OK ? 1 : col],
-          [life(c), running && c.level !== C_WARN ? 4 : col],
-          [c.restarts ? Math.min(999, c.restarts) : '0', c.restarts ? 2 : 4],
-          [running && c.cpu != null ? `${Math.round(c.cpu * 100)}%` : '', c.cpu >= 0.9 ? 2 : 1],
-          [running ? (c.memory == null ? '--' : bytes(c.memory)) : '', c.memory == null ? 4 : memHot >= 0.9 ? 3 : memHot >= 0.75 ? 2 : 1],
-          [mark, markCol],
-        ]);
-      });
-      if (shown.length < lines.length) {
-        const more = lines.length - shown.length;
-        api.text(4, y0 + (shown.length + 1) * 8, `+${more} MORE · ${n.ok}/${n.total} OK`, 4);
+      const all = linesOf(list);
+      const content = all.length * 8;
+      if ((all.length + 1) * 8 - 1 <= api.h - 2) {
+        // everything fits: centred, still
+        const y0 = Math.max(0, Math.floor((api.h - ((all.length + 1) * 8 - 1)) / 2));
+        row(api, y0, HEADER);
+        all.forEach((ln, i) => drawLine(api, y0 + (i + 1) * 8, ln));
+        return;
       }
+      const top = 1;
+      row(api, top, HEADER);
+      const bodyTop = top + 8;
+      const view = api.h - bodyTop;
+      const period = content + 8; // one line for the end mark
+      const o = Math.round(scrollOffset(f.now, stops, period, SCROLL, reducedMotion()));
+      api.clip(bodyTop, api.h);
+      for (const k of [0, 1]) {
+        const base = bodyTop - o + k * period;
+        all.forEach((ln, i) => {
+          const y = base + i * 8;
+          if (y + 7 >= bodyTop && y < api.h) drawLine(api, y, ln);
+        });
+        // end mark: a dim dotted rule between the last row and the first
+        const e = base + content + 3;
+        if (e >= bodyTop && e < api.h) for (let x = 4; x < 4 + WIDTH * 6 - 6; x += 3) api.dot(x, e, 4);
+      }
+      api.clip();
+      // scroll bar on the right edge: track and thumb
+      const x = api.w - 2;
+      const thumb = Math.max(3, Math.round((view * view) / period));
+      const at = bodyTop + Math.round((o / period) * view);
+      for (let y = bodyTop; y < api.h; y += 2) api.dot(x, y, 6);
+      for (let y = at; y < at + thumb; y++) api.dot(x, bodyTop + ((y - bodyTop) % view), 4);
     },
   });
 }

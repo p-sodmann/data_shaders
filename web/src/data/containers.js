@@ -100,7 +100,9 @@ export function parseContainers(result, now = Date.now() / 1000) {
     r.version = r.checks.local === false ? 'local' : r.checks.registry === false ? 'registry' : Object.keys(r.checks).length ? 'ok' : null;
     r.level = containerState(r);
   }
-  return list.sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name) || a.instance.localeCompare(b.instance));
+  // natural order: worker-2 before worker-10
+  const cmp = (x, y) => x.localeCompare(y, 'en', { numeric: true });
+  return list.sort((a, b) => cmp(a.project, b.project) || cmp(a.name, b.name) || cmp(a.instance, b.instance));
 }
 
 // Log lines for what changed between two lists ([level 0–2, text]); the first
