@@ -164,7 +164,8 @@ describe('instruments on the device', () => {
     const eight = await count(8);
     const sixteen = await count(16);
     expect(sixteen).toBeLessThan(eight * 1.25);
-  });
+    // simulating 24 stations takes ~6 s on a CI runner (2 s locally); this measures segments, not speed
+  }, 30_000);
 
   it('the board uploads one lamp per station and redraws labels only when they change', async () => {
     manager.sync([sim('a'), sim('b', { source: { kind: 'sim', hosts: 4, seed: 2 } })]);
