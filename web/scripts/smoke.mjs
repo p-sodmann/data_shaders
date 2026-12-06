@@ -583,6 +583,7 @@ async function checkSystems(browser) {
 // doesn't override it); a Linux host system comes with its key, opens on its preset's pages
 // after the overview, and a rename made on another display shows up here.
 // Docker containers of the smoke's Linux host (ADR-0013), as the agent pushes them.
+const CONTAINERS_STARTED = Date.now() / 1000 - 3 * 3600;
 function containerSeries(station) {
   const now = Date.now() / 1000;
   const out = [];
@@ -597,7 +598,7 @@ function containerSeries(station) {
   ]) {
     const l = { container, project, service: container.split('-')[1] ?? container };
     add('info', { ...l, image: 'img:1', state, health: extra.health ?? 'none' }, 1);
-    add('started_seconds', l, now - 3 * 3600);
+    add('started_seconds', l, CONTAINERS_STARTED);
     add('restarts_total', l, 0);
     if (extra.exit != null) add('exit_code', l, extra.exit);
     for (const check of ['local', 'registry']) if (extra[check] != null) add('image_current', { ...l, check }, extra[check]);
@@ -611,6 +612,15 @@ async function checkServerSystems(browser) {
   await context.route('**/prom/**', (route) => {
     const q = new URL(route.request().url()).searchParams.get('query') ?? '';
     const m = q.match(/^\{__name__=~"mars_container_\.\+",station="([^"]+)"\}$/);
+    // the container log's 24 h backfill: Watchtower updated the webserver an hour ago
+    const h = q.match(/^mars_container_info\{station="([^"]+)"\}$/);
+    if (h) {
+      const end = Math.floor(Date.now() / 60000) * 60;
+      const at = (from, to) => Array.from({ length: (to - from) / 60 + 1 }, (_, i) => [from + i * 60, '1']);
+      const metric = (image_id) => ({ __name__: 'mars_container_info', station: h[1], instance: h[1], container: 'paperless-webserver-1', project: 'paperless', state: 'running', health: 'healthy', image_id });
+      const result = [{ metric: metric('aaa111'), values: at(end - 7200, end - 3600) }, { metric: metric('bbb222'), values: at(end - 3540, end) }];
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ status: 'success', data: { resultType: 'matrix', result } }) });
+    }
     if (!m) return recordedProm(route);
     const body = { status: 'success', data: { resultType: 'vector', result: containerSeries(m[1]) } };
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
@@ -681,6 +691,8 @@ async function checkServerSystems(browser) {
   expect((await plates()).includes('06 DOCKER'), `Docker page: ${(await plates()).join(' | ')}`);
   const metas = await text(page, '.mod-head .meta');
   expect(metas.includes('Docker · 19/22 ok'), `containers caption: ${metas.join(' | ')}`);
+  const names = await text(page, '.mod-head .name');
+  expect(names.includes('Container log'), `Docker page modules: ${names.join(' | ')}`);
   await page.screenshot({ path: join(SNAPSHOTS, 'server-docker.png') });
   // 26 lines don't fit: the list scrolls after holding at the top
   const panel = page.locator('.panel', { has: page.locator('.mod-head .name', { hasText: 'Containers' }) }).first();
@@ -692,7 +704,7 @@ async function checkServerSystems(browser) {
   // the mouse wheel takes over the list and pages the event log back
   await panel.hover();
   await page.mouse.wheel(0, 2000);
-  const log = page.locator('.panel', { has: page.locator('.mod-head .name', { hasText: 'Event log' }) }).first();
+  const log = page.locator('.panel', { has: page.locator('.mod-head .name', { hasText: 'Container log' }) }).first();
   await log.hover();
   await page.mouse.wheel(0, -120);
   await page.waitForTimeout(1200);
@@ -808,7 +820,7 @@ async function main() {
       console.log('✗ server systems');
       for (const e of server) console.log(`    ${e}`);
     } else {
-      console.log('✓ server systems  empty server offers Add system and the import; Linux host with key; preset pages after the overview; Docker page, scrolling, mouse wheel; rename from another display → snapshots/server-*.png');
+      console.log('✓ server systems  empty server offers Add system and the import; Linux host with key; preset pages after the overview; Docker page, container log, scrolling, mouse wheel; rename from another display → snapshots/server-*.png');
     }
     checks++;
     const systems = await checkSystems(browser);

@@ -317,17 +317,19 @@
           "x": 8,
           "y": 0,
           "w": 4,
-          "h": 4,
-          "options": {}
+          "h": 6,
+          "options": {
+            "only": "containers"
+          }
         },
         {
           "id": "dockernodes",
           "type": "matrix",
           "station": "fleet",
           "x": 8,
-          "y": 4,
+          "y": 6,
           "w": 4,
-          "h": 4,
+          "h": 2,
           "options": {}
         }
       ]

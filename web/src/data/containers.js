@@ -118,7 +118,7 @@ const phase = (c) => {
 };
 export function rowChanges(was, c) {
   const n = String(c.name).toUpperCase();
-  if (!was) return [[0, `${n} NEW`]];
+  if (!was) return c.state === 'exited' && c.exitCode ? [[0, `${n} NEW`], [2, `${n} EXITED ${c.exitCode}`]] : [[0, `${n} NEW`]];
   const out = [];
   const updated = was.imageId && c.imageId && was.imageId !== c.imageId;
   if (updated) out.push([0, `${n} UPDATED`]);

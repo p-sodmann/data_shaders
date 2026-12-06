@@ -44,20 +44,29 @@ const LEVEL_COLOR = [1, 2, 3];
 // Built on a station, or on the device (a panel bound to '*'), in which case it
 // merges every station's events and prefixes each line with the station name.
 export function createLog(target, options = {}) {
-  const events = target.stations ? mergedEvents(target) : () => target.store.events;
+  const containers = options.only === 'containers' && !target.stations;
+  const events = containers ? () => target.store.containerEvents ?? [] : target.stations ? mergedEvents(target) : () => target.store.events;
   // the wheel pages back through the history; `anchor` is the event on the bottom
   // line while scrolled back (null: live), found again by content as events arrive
   let anchor = null, acc = 0, pending = 0, wheelAt = -Infinity;
   const same = (a) => (e) => e.t === a.t && e.text === a.text && e.from === a.from;
-  const lineOf = (e, cols) => `${hms(e.t)} ${e.from ? `${e.from} ` : ''}${e.text}`.slice(0, cols);
+  // the container log: hours and minutes (its history spans a day), and small enough
+  // type for container names (about 40 characters a line)
+  const stamp = containers ? (t) => hms(t).slice(0, 5) : hms;
+  const lineOf = (e, cols) => `${stamp(e.t)} ${e.from ? `${e.from} ` : ''}${e.text}`.slice(0, cols);
   const inst = createDotMatrix({
     crt: { decay: 0.78 },
-    layout: (w, h) => clamp(h / 57, 2.2, 3.6),
+    layout: containers ? (w, h) => clamp(Math.min(w / (40 * 6 + 2), h / 57), 1.6, 3.6) : (w, h) => clamp(h / 57, 2.2, 3.6),
     draw(api, f) {
       const lines = Math.max(1, Math.floor((api.h + 1) / 8));
       const cols = Math.max(1, Math.floor((api.w - 1) / 6));
       const y0 = Math.max(0, Math.floor((api.h - (lines * 8 - 1)) / 2));
       if (anchor && f.now - wheelAt > LOG_IDLE_MS) anchor = null; // back to live
+      if (containers && !events().length) {
+        const why = target.store.containers == null ? 'WAITING FOR DOCKER DATA' : 'NO CONTAINER CHANGES IN 24 H';
+        api.text(1, y0 + (lines - 1) * 8, why.slice(0, cols), 4);
+        return;
+      }
       if (anchor || pending < 0) {
         const all = events();
         const room = Math.max(1, lines - 1); // the bottom line says how far back
@@ -71,7 +80,7 @@ export function createLog(target, options = {}) {
           const page = all.slice(Math.max(0, idx - room + 1), idx + 1);
           page.forEach((e, i) => {
             const line = lineOf(e, cols);
-            const dim = e.from ? 9 + e.from.length : 8;
+            const dim = stamp(e.t).length + (e.from ? 1 + e.from.length : 0);
             let x = 1;
             for (let c = 0; c < line.length; c++) x = api.text(x, y0 + i * 8, line[c], c < dim ? 4 : LEVEL_COLOR[e.level]);
           });
@@ -96,7 +105,7 @@ export function createLog(target, options = {}) {
       visible.forEach(({ e, line, n }, i) => {
         const y = yv + i * 8;
         let x = 1;
-        const dim = e.from ? 9 + e.from.length : 8; // time and station name
+        const dim = stamp(e.t).length + (e.from ? 1 + e.from.length : 0); // time and station name
         for (let c = 0; c < n; c++) x = api.text(x, y, line[c], c < dim ? 4 : LEVEL_COLOR[e.level]);
         const last = i === visible.length - 1;
         if (last && (n < line.length || f.now % 1000 < 550) && x + 5 < api.w) api.text(x, y, '█', 5);

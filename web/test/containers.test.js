@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTAINERS_QUERY, parseContainers, containerChanges, containerCounts, C_OK, C_WARN, C_CRIT, C_OFF } from '../src/data/containers.js';
+import { CONTAINERS_QUERY, parseContainers, containerChanges, rowChanges, containerHistory, containerCounts, C_OK, C_WARN, C_CRIT, C_OFF } from '../src/data/containers.js';
 import { containerLines, uptime, bytes, containerMeta, worst, scrollOffset } from '../src/instruments/containers.js';
 import { createTelemetry } from '../src/data/telemetry.js';
 import { createProfile } from '../src/station/profile.js';
@@ -90,11 +90,12 @@ describe('container data', () => {
     );
     // in the new list's order, then the containers that are gone
     expect(containerChanges(before, after)).toEqual([
-      [0, 'CONTAINER PAPERLESS-BROKER-1 RUNNING'],
-      [2, 'CONTAINER PAPERLESS-DB-1 EXITED 137'],
-      [1, 'CONTAINER PAPERLESS-WEBSERVER-1 UNHEALTHY'],
-      [2, 'CONTAINER PRINT-SPOOL-1 EXITED 1'],
-      [1, 'CONTAINER IRONWEAVER-JOB-1 GONE'],
+      [2, 'PAPERLESS-DB-1 EXITED 137'],
+      [1, 'PAPERLESS-WEBSERVER-1 UNHEALTHY'],
+      [0, 'PRINT-CUPS-1 NEW'],
+      [0, 'PRINT-SPOOL-1 NEW'],
+      [2, 'PRINT-SPOOL-1 EXITED 1'],
+      [0, 'IRONWEAVER-JOB-1 REMOVED'],
     ]);
   });
 
@@ -105,7 +106,12 @@ describe('container data', () => {
     expect(store.containers).toHaveLength(6);
     expect(store.events).toHaveLength(0);
     store.setContainers(parseContainers(one('traefik', { project: '', local: 1 }), NOW), 101);
-    expect(store.events.map((e) => e.text)).toContain('CONTAINER PAPERLESS-WEBSERVER-1 GONE');
+    expect(store.events.map((e) => e.text)).toContain('DOCKER PAPERLESS-WEBSERVER-1 REMOVED');
+    expect(store.containerEvents.map((e) => e.text)).toContain('PAPERLESS-WEBSERVER-1 REMOVED');
+    // the history goes in before, by time, without duplicates
+    store.addContainerHistory([{ t: 50, level: 0, text: 'TRAEFIK UPDATED' }, { t: 50, level: 0, text: 'TRAEFIK UPDATED' }]);
+    expect(store.containerEvents[0]).toMatchObject({ t: 50, text: 'TRAEFIK UPDATED', wall: -Infinity });
+    expect(store.containerEvents.filter((e) => e.text === 'TRAEFIK UPDATED')).toHaveLength(1);
     store.setContainers([], 102);
     expect(store.containers).toEqual([]);
   });
@@ -155,5 +161,45 @@ describe('containers instrument', () => {
     // reduced motion: no glide, it jumps from stop to stop
     expect(scrollOffset(4500, stops, period, opts, true)).toBe(24);
     expect(scrollOffset(5100, stops, period, opts, true)).toBe(0);
+  });
+});
+
+describe('container events', () => {
+  const row = (o = {}) => ({ name: 'paperless-webserver-1', state: 'running', health: 'healthy', imageId: 'aaa', started: 1000, restarts: 0, exitCode: null, version: 'ok', ...o });
+
+  it('names what happened', () => {
+    expect(rowChanges(row(), row({ imageId: 'bbb', started: 2000 }))).toEqual([[0, 'PAPERLESS-WEBSERVER-1 UPDATED']]);
+    expect(rowChanges(row({ version: 'registry' }), row({ imageId: 'bbb', started: 2000, version: 'ok' }))).toEqual([[0, 'PAPERLESS-WEBSERVER-1 UPDATED']]);
+    expect(rowChanges(row(), row({ started: 2000 }))).toEqual([[0, 'PAPERLESS-WEBSERVER-1 RESTARTED']]);
+    expect(rowChanges(row(), row({ started: 2000, restarts: 3 }))).toEqual([[1, 'PAPERLESS-WEBSERVER-1 RESTARTED · 3×']]);
+    expect(rowChanges(row(), row({ state: 'exited', exitCode: 0 }))).toEqual([[0, 'PAPERLESS-WEBSERVER-1 STOPPED']]);
+    expect(rowChanges(row({ state: 'exited', exitCode: 0 }), row({ started: 3000 }))).toEqual([[0, 'PAPERLESS-WEBSERVER-1 STARTED']]);
+    expect(rowChanges(row({ health: 'unhealthy' }), row())).toEqual([[0, 'PAPERLESS-WEBSERVER-1 RECOVERED']]);
+    expect(rowChanges(row(), row({ version: 'registry' }))).toEqual([[1, 'PAPERLESS-WEBSERVER-1 UPDATE AVAILABLE']]);
+    expect(rowChanges(row(), row({ version: 'local' }))).toEqual([[1, 'PAPERLESS-WEBSERVER-1 PULLED, NOT RECREATED']]);
+    expect(rowChanges(row(), row({ health: 'starting' }))).toEqual([]); // a healthcheck warming up isn't news
+    expect(rowChanges(row(), row())).toEqual([]);
+  });
+
+  it('replays the last hours from range queries', () => {
+    const m = (container, o = {}) => ({ __name__: 'mars_container_info', station: 'p', instance: 'p', container, image: 'x', state: 'running', health: 'none', image_id: 'aaa', ...o });
+    const v = (...ts) => ts.map((t) => [t, '1']);
+    const info = [
+      { metric: m('web'), values: v(0, 60, 120) },
+      { metric: m('web', { image_id: 'bbb' }), values: v(180, 240) }, // Watchtower at 180
+      { metric: m('db'), values: v(0, 60) },
+      { metric: m('db', { state: 'exited' }), values: v(120, 180, 240) },
+      { metric: m('old'), values: v(0, 60, 120) }, // removed at 180
+      // 300: the agent was away, nothing changes; 360: back
+      { metric: m('web', { image_id: 'bbb' }), values: v(360) },
+      { metric: m('db', { state: 'exited' }), values: v(360) },
+    ];
+    const started = [{ metric: { container: 'web', instance: 'p' }, values: [[0, '10'], [60, '10'], [120, '10'], [180, '170'], [240, '170'], [360, '170']] }];
+    const exits = [{ metric: { container: 'db', instance: 'p' }, values: [[120, '137'], [180, '137'], [240, '137'], [360, '137']] }];
+    expect(containerHistory([info, started, exits])).toEqual([
+      { t: 120, level: 2, text: 'DB EXITED 137' },
+      { t: 180, level: 0, text: 'WEB UPDATED' },
+      { t: 180, level: 0, text: 'OLD REMOVED' },
+    ]);
   });
 });

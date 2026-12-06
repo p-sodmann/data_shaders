@@ -48,7 +48,7 @@ none). The gateway adds `station` and `instance` as for every push.
 
 | Name | Type | |
 | --- | --- | --- |
-| `mars_container_info{image, state, health}` | gauge 1 | `state`: running, restarting, paused, exited, created, dead; `health`: healthy, unhealthy, starting, none |
+| `mars_container_info{image, image_id, state, health}` | gauge 1 | `image_id`: the image it runs, 12 hex digits (a new one when it is recreated on a new image); `state`: running, restarting, paused, exited, created, dead; `health`: healthy, unhealthy, starting, none |
 | `mars_container_started_seconds` | gauge | Unix time the container last started |
 | `mars_container_restarts_total` | counter | Docker's restart count |
 | `mars_container_exit_code` | gauge | of the last exit; only for a container that isn't running |
@@ -66,8 +66,17 @@ No recording rules: the display reads these raw series every 5 s, outside the 1 
   - **warn**: starting, restarting, unhealthy, paused, or outdated (either check);
   - **crit**: exited with a code other than 0, or dead;
   - **off**: exited 0 or created (stopped on purpose).
-  A change of state goes to the event log (`CONTAINER PAPERLESS-WEBSERVER-1 UNHEALTHY`). In
-  this version containers don't move the station's alarm lamp.
+  In this version containers don't move the station's alarm lamp.
+- **Container events** (amended 2026-12-06): what happened to a container between two readings:
+  `UPDATED` (same name, new `image_id`: Watchtower or `compose up` on a new image), `RESTARTED`
+  (a new start time; amber with Docker's restart count when its restart policy did it),
+  `STOPPED` / `EXITED n`, `UNHEALTHY` / `RECOVERED`, `UPDATE AVAILABLE`, `PULLED, NOT
+  RECREATED`, `NEW`, `REMOVED`. They go to `store.containerEvents` and, prefixed `DOCKER`, to
+  the station's event log. When a station's first container list arrives, the source replays
+  the last 24 h of `mars_container_info`, `_started_seconds` and `_exit_code` (1 min steps), so
+  the night's updates are there in the morning. Version events are live only.
+- The event log has an option `only` (`all`, `containers`). The Docker page's log is a
+  **Container log**: container events only, `HH:MM` stamps, type sized for container names.
 - A new instrument, **Containers** (`containers`): a dot-matrix table grouped by Compose
   project. Each project gets a header line with its worst state, then one line per container:
   lamp, name, uptime, restarts, CPU, memory, and a version mark (`✓` current, `L` pulled but not

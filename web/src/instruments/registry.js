@@ -108,12 +108,15 @@ export const REGISTRY = Object.freeze({
     options: { signal: { type: 'enum', values: Object.keys(READOUTS), default: 'latency', label: 'Signal' } },
   }),
   log: entry({
-    name: 'Event log',
+    name: (o) => (o.only === 'containers' ? 'Container log' : 'Event log'),
     reads: 'Events typed out as they happen',
-    meta: ({ station }) => (station.stations ? 'Teletype · all stations' : 'Teletype'),
+    meta: ({ station, options }) =>
+      options?.only === 'containers' ? 'Docker · updates, restarts, exits · 24 h' : station.stations ? 'Teletype · all stations' : 'Teletype',
     scope: 'either',
     create: createLog,
     minW: 3, defaultSize: [6, 2],
+    // containers: only what happened to a Linux host's Docker containers (ADR-0013)
+    options: { only: { type: 'enum', values: ['all', 'containers'], default: 'all', label: 'Show' } },
   }),
 
   // page 2: orbit

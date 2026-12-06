@@ -555,7 +555,13 @@ export function createTelemetry({ profile, hostCount, now, kind, getSpeed, caps 
     // the container log's history ([{ t, level, text }]), merged in by time, already typed
     addContainerHistory(list) {
       const seen = new Set(s.containerEvents.map((e) => `${e.t}\0${e.text}`));
-      const old = list.filter((e) => !seen.has(`${e.t}\0${e.text}`)).map((e) => ({ ...e, wall: -Infinity }));
+      const old = [];
+      for (const e of list) {
+        const k = `${e.t}\0${e.text}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        old.push({ ...e, wall: -Infinity });
+      }
       if (!old.length) return;
       s.containerEvents = [...old, ...s.containerEvents].sort((a, b) => a.t - b.t).slice(-CONTAINER_EVENTS);
       listeners.forEach((fn) => fn());

@@ -100,5 +100,21 @@ describe('mouse wheel', () => {
     expect(draw(1000)).not.toBe(first);
     expect(draw(1000 + LOG_IDLE_MS + 1)).toBe(first);
   });
-});
 
+  it('shows only container events in a container log', () => {
+    const store = {
+      events: [{ t: 1, wall: -1e9, level: 0, text: 'TAPE 05:00 ARCHIVED' }],
+      containerEvents: [],
+      containers: null,
+    };
+    const all = screen(createLog({ store }))(10_000);
+    const draw = screen(createLog({ store }, { only: 'containers' }));
+    const waiting = draw(10_000);
+    expect(waiting).not.toBe(all);
+    store.containers = [];
+    const quiet = draw(10_000);
+    expect(quiet).not.toBe(waiting); // "no container changes in 24 h"
+    store.containerEvents.push({ t: 2, wall: -1e9, level: 0, text: 'WEB UPDATED' });
+    expect(draw(10_000)).not.toBe(quiet);
+  });
+});

@@ -22,7 +22,11 @@ if the prod compose tag or this file don't follow it. The format follows
   - New instrument **Containers** (`containers`), grouped by Compose project, with `✓`, `L` and
     `R` version marks. The **Linux host** and **Fleet** presets get a **Docker** page, and the
     overview tile counts `n/m containers ok`.
-  - Containers that stop, crash, turn unhealthy or fall behind are logged.
+  - A **Container log** on the Docker page: updated (recreated on a new image), restarted,
+    stopped or exited, unhealthy and recovered, update available, new, removed, with the
+    last 24 h replayed from Prometheus. The agent adds an `image_id` label for it.
+  - The containers table scrolls on a loop when it doesn't fit; the mouse wheel scrolls it, the
+    event log and the logbook.
   - New agent settings `MARS_DOCKER_URL` and `MARS_REGISTRY_EVERY`.
 
 - **Systems on the server** ([ADR-0012](docs/adr/0012-systems-database.md)): mars-gateway keeps
