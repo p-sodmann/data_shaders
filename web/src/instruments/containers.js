@@ -176,7 +176,7 @@ export function createContainers(station, options = {}) {
         target = shown = null;
         return;
       }
-      const top = 1;
+      const top = 3; // clear of the bezel's inner shadow
       row(api, top, HEADER);
       const bodyTop = top + 8;
       const view = api.h - bodyTop;
