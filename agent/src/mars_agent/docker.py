@@ -153,6 +153,9 @@ class Container:
     image: str
     state: str
     health: str
+    image_id: str = (
+        ""  # the image it runs, 12 hex digits: changes when it is recreated on a new image
+    )
     started: float | None = None
     restarts: int = 0
     exit_code: int | None = None
@@ -308,6 +311,7 @@ class Docker:
                 image=ref,
                 state=state,
                 health=health,
+                image_id=(info.get("Image") or "").removeprefix("sha256:")[:12],
                 started=_iso_seconds(st.get("StartedAt")),
                 restarts=int(info.get("RestartCount") or 0),
                 exit_code=None
@@ -369,7 +373,8 @@ def render(station: str, containers: list[Container]) -> str:
             "mars_container_info",
             c,
             1,
-            f',image="{_label(c.image)}",state="{_label(c.state)}",health="{_label(c.health)}"',
+            f',image="{_label(c.image)}",image_id="{_label(c.image_id)}"'
+            f',state="{_label(c.state)}",health="{_label(c.health)}"',
         )
         if c.started is not None:
             add("mars_container_started_seconds", c, c.started)

@@ -4,7 +4,7 @@ import { STALE_AFTER } from '../telemetry.js';
 import { region } from '../regions.js';
 import { chunks, pool, sel } from './client.js';
 import { defaultSlo } from './discover.js';
-import { CONTAINERS_QUERY, parseContainers } from '../containers.js';
+import { CONTAINERS_QUERY, containerHistory, parseContainers } from '../containers.js';
 
 // The live side of a Prometheus station: one instant query per second for all
 // of the station's `mars:*` series, mapped to a telemetry frame as ADR-0003
@@ -27,6 +27,7 @@ const POLL_MS = 1000;
 const EXEMPLAR_EVERY = 5;
 const ALERTS_EVERY = 10;
 const CONTAINERS_EVERY = 5; // ADR-0013: raw series, outside the 1 s live query
+const CONTAINER_HISTORY = 24 * 3600; // the container log's backfill, seconds
 // Prometheus range queries are cut into chunks of at most this many points
 // (one hour at 1 s, well under its 11,000-point cap), and at most this many
 // run at once per backfill.
@@ -222,7 +223,19 @@ export function createPrometheusSource({ client, station, profile, onOverflow = 
   async function checkContainers(token) {
     const result = await client.query(CONTAINERS_QUERY(station));
     if (!running || token !== generation) return;
+    const first = store.containers == null;
     store.setContainers(parseContainers(result, now()));
+    if (first && result.length) containerBackfill(token).catch(() => {});
+  }
+
+  // The container log's last 24 h, replayed from the raw series (ADR-0013).
+  async function containerBackfill(token) {
+    const end = Math.floor(now() / 60) * 60;
+    const from = end - CONTAINER_HISTORY;
+    const series = ['mars_container_info', 'mars_container_started_seconds', 'mars_container_exit_code'];
+    const results = await ranges(series.map((name) => [`${name}${s}`, from, end, 60]));
+    if (!running || token !== generation) return;
+    store.addContainerHistory(containerHistory(results));
   }
 
   async function poll(push, token) {

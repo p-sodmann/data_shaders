@@ -58,7 +58,7 @@ jobs:
           tags: |
             ghcr.io/p-sodmann/mars-gateway:${{ github.ref_name }}
             ghcr.io/p-sodmann/mars-gateway:latest
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv build
         working-directory: probe
       - name: GitHub release with this version's CHANGELOG section

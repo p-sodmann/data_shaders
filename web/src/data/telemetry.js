@@ -3,6 +3,8 @@ import { RECOVERY_MS } from './recovery.js';
 import { toVec, fromVec } from './geo.js';
 import { containerChanges } from './containers.js';
 
+const CONTAINER_EVENTS = 300;
+
 // The telemetry store: owns the tape archive (one Float32Array per 10-minute
 // row, interleaved [latency, errorRate] per second, -1 = no data), derives
 // system state with hysteresis, and turns changes into log events.
@@ -119,6 +121,9 @@ export function createTelemetry({ profile, hostCount, now, kind, getSpeed, caps 
     // Docker containers of a Linux host (ADR-0013), from data/containers.js; null
     // until the source has read them once, [] for a host without any
     containers: null,
+    // what happened to them, for the container log: { t, wall, level, text }, oldest
+    // first, with the last hours from Prometheus merged in (containerHistory)
+    containerEvents: [],
     stateSince: null,
     pending: null,
     pendingSince: 0,
@@ -539,8 +544,20 @@ export function createTelemetry({ profile, hostCount, now, kind, getSpeed, caps 
     },
     // the station's containers, parsed; logs what changed since the last list
     setContainers(list, t = now()) {
-      for (const [level, text] of containerChanges(s.containers, list)) log(t, level, text);
+      for (const [level, text] of containerChanges(s.containers, list)) {
+        log(t, level, `DOCKER ${text}`);
+        s.containerEvents.push({ t, wall: quiet ? -Infinity : performance.now(), level, text });
+      }
+      if (s.containerEvents.length > CONTAINER_EVENTS) s.containerEvents.splice(0, s.containerEvents.length - CONTAINER_EVENTS);
       s.containers = list;
+      listeners.forEach((fn) => fn());
+    },
+    // the container log's history ([{ t, level, text }]), merged in by time, already typed
+    addContainerHistory(list) {
+      const seen = new Set(s.containerEvents.map((e) => `${e.t}\0${e.text}`));
+      const old = list.filter((e) => !seen.has(`${e.t}\0${e.text}`)).map((e) => ({ ...e, wall: -Infinity }));
+      if (!old.length) return;
+      s.containerEvents = [...old, ...s.containerEvents].sort((a, b) => a.t - b.t).slice(-CONTAINER_EVENTS);
       listeners.forEach((fn) => fn());
     },
     // push a batch without logging; `after` sees each sample once it is applied

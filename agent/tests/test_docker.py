@@ -192,7 +192,7 @@ def test_render():
     assert (
         'mars_container_info{station="paperless",container="paperless-webserver-1",'
         'project="paperless",service="webserver",image="ghcr.io/paperless-ngx/paperless-ngx:latest",'
-        'state="running",health="healthy"} 1'
+        'image_id="old",state="running",health="healthy"} 1'
     ) in text
     assert (
         'mars_container_exit_code{station="paperless",container="ironweaver-db-1",'

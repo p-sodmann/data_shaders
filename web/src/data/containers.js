@@ -49,6 +49,8 @@ export function parseContainers(result, now = Date.now() / 1000) {
         project: m.project ?? '',
         service: m.service ?? '',
         image: '',
+        imageId: '',
+        started: null,
         state: 'unknown',
         health: 'none',
         uptime: null,
@@ -69,9 +71,10 @@ export function parseContainers(result, now = Date.now() / 1000) {
     const r = rowOf(m);
     switch (m.__name__) {
       case 'mars_container_info':
-        Object.assign(r, { image: m.image ?? '', state: m.state ?? 'unknown', health: m.health ?? 'none' });
+        Object.assign(r, { image: m.image ?? '', imageId: m.image_id ?? '', state: m.state ?? 'unknown', health: m.health ?? 'none' });
         break;
       case 'mars_container_started_seconds':
+        r.started = v;
         r.uptime = Math.max(0, now - v);
         break;
       case 'mars_container_restarts_total':
@@ -105,21 +108,84 @@ export function parseContainers(result, now = Date.now() / 1000) {
   return list.sort((a, b) => cmp(a.project, b.project) || cmp(a.name, b.name) || cmp(a.instance, b.instance));
 }
 
-// Log lines for what changed between two lists ([level 0–2, text]); the first
-// list a station sees isn't news.
+// What happened to one container between two readings, as log lines
+// [level 0–2, text] for the container log (ADR-0013): updated to a new image,
+// restarted, stopped or exited, unhealthy and recovered, a newer image found.
+// `was` null: a container that wasn't there before.
+const phase = (c) => {
+  if (c.state === 'running') return c.health === 'unhealthy' ? 'unhealthy' : 'up';
+  return c.state;
+};
+export function rowChanges(was, c) {
+  const n = String(c.name).toUpperCase();
+  if (!was) return [[0, `${n} NEW`]];
+  const out = [];
+  const updated = was.imageId && c.imageId && was.imageId !== c.imageId;
+  if (updated) out.push([0, `${n} UPDATED`]);
+  const a = phase(was), b = phase(c);
+  if (a !== b) {
+    if (b === 'up') out.push(a === 'unhealthy' ? [0, `${n} RECOVERED`] : updated ? null : [0, `${n} STARTED`]);
+    else if (b === 'unhealthy') out.push([1, `${n} UNHEALTHY`]);
+    else if (b === 'exited') out.push(c.exitCode ? [2, `${n} EXITED ${c.exitCode}`] : [0, `${n} STOPPED`]);
+    else if (b === 'dead') out.push([2, `${n} DEAD`]);
+    else if (b === 'created') out.push(updated ? null : [0, `${n} CREATED`]);
+    else out.push([1, `${n} ${b.toUpperCase()}`]); // paused, restarting, removing
+  } else if (!updated && b !== 'exited' && c.started != null && was.started != null && c.started > was.started + 1) {
+    // started again between two readings: Docker's restart policy (after a crash) or by hand
+    out.push(c.restarts > was.restarts ? [1, `${n} RESTARTED · ${c.restarts}×`] : [0, `${n} RESTARTED`]);
+  }
+  if (c.version !== was.version && !updated) {
+    if (c.version === 'registry') out.push([1, `${n} UPDATE AVAILABLE`]);
+    else if (c.version === 'local') out.push([1, `${n} PULLED, NOT RECREATED`]);
+  }
+  return out.filter(Boolean);
+}
+
+// Log lines for what changed between two lists; the first list a station sees
+// isn't news (the history backfill tells what came before).
 export function containerChanges(before, after) {
   if (!before) return [];
   const old = new Map(before.map((c) => [c.key, c]));
   const out = [];
   for (const c of after) {
-    const was = old.get(c.key);
+    out.push(...rowChanges(old.get(c.key), c));
     old.delete(c.key);
-    const now = condition(c);
-    if (was && condition(was) === now) continue;
-    if (!was && c.level === C_OK) continue; // a new container that just runs
-    out.push([c.level === C_CRIT ? 2 : c.level === C_WARN ? 1 : 0, `CONTAINER ${c.name} ${now}`.toUpperCase()]);
   }
-  for (const c of old.values()) out.push([1, `CONTAINER ${c.name} GONE`.toUpperCase()]);
+  for (const c of old.values()) out.push([0, `${String(c.name).toUpperCase()} REMOVED`]);
+  return out;
+}
+
+// The container log's history: the last hours of `mars_container_info`,
+// `_started_seconds` and `_exit_code` (range results, one step apart) replayed
+// as successive readings → [{ t, level, text }] in time order. A step without
+// any of the station's series (the agent was away) changes nothing.
+export function containerHistory([info, started = [], exits = []]) {
+  const keyOf = (m) => `${m.instance ?? ''}\0${m.container}`;
+  const at = new Map(); // t → Map(key → row)
+  const rowAt = (t, m) => {
+    if (!at.has(t)) at.set(t, new Map());
+    const rows = at.get(t);
+    const k = keyOf(m);
+    if (!rows.has(k)) rows.set(k, { key: k, name: m.container, state: 'unknown', health: 'none', imageId: '', started: null, exitCode: null, restarts: 0, version: null });
+    return rows.get(k);
+  };
+  for (const { metric: m, values } of info) {
+    if (!m.container) continue;
+    for (const [t] of values) Object.assign(rowAt(+t, m), { state: m.state ?? 'unknown', health: m.health ?? 'none', imageId: m.image_id ?? '' });
+  }
+  for (const { metric: m, values } of started) for (const [t, v] of values) if (at.get(+t)?.has(keyOf(m))) rowAt(+t, m).started = +v;
+  for (const { metric: m, values } of exits) for (const [t, v] of values) if (at.get(+t)?.has(keyOf(m))) rowAt(+t, m).exitCode = +v;
+  const out = [];
+  let prev = null;
+  for (const t of [...at.keys()].sort((a, b) => a - b)) {
+    const rows = at.get(t);
+    for (const r of rows.values()) if (r.state === 'running') r.exitCode = null;
+    if (prev) {
+      for (const r of rows.values()) for (const [level, text] of rowChanges(prev.get(r.key), r)) out.push({ t, level, text });
+      for (const [k, r] of prev) if (!rows.has(k)) out.push({ t, level: 0, text: `${String(r.name).toUpperCase()} REMOVED` });
+    }
+    prev = rows;
+  }
   return out;
 }
 
