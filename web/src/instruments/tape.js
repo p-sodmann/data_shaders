@@ -23,7 +23,7 @@ export function rowGeom(z) {
 const easeOut = (p) => 1 - Math.pow(1 - p, 3);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-const FRAG = `
+export const FRAG = `
 uniform sampler2D uRows;
 uniform vec4 uRecovery; // from, to and moving write head, relative to rowStart; glow
 uniform float uHead, uLast, uShift, uWarn, uCrit, uMax, uLimits;

@@ -11,7 +11,7 @@ export const WF = { L: 0.075, R: 0.985, B: 0.12, T: 0.965 };
 export const WF_TICKS = [600, 300, 120, 60, 30, 16];
 const xs = WF_TICKS.map((p) => axisX(SHORT, p).toFixed(4));
 
-const FRAG = `
+export const FRAG = `
 uniform sampler2D uFall;
 uniform float uShift;
 const vec4 RECT = vec4(${WF.L}, ${WF.B}, ${WF.R}, ${WF.T});

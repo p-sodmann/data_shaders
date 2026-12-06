@@ -2,7 +2,7 @@
 // from the bottom), its colour is its state, warn breathes, crit blinks,
 // offline goes dark with a strike-through. A refresh beam sweeps the bank.
 
-const FRAG = `
+export const FRAG = `
 uniform sampler2D uHosts;
 uniform vec2 uGrid;
 uniform float uScan;

@@ -12,7 +12,7 @@ import { CODE, stationCode, numerals } from './stations.js';
 // redrawn when a label or the face size changes (about once a second, when the
 // numerals move), so 16 stations cost the same shader pass as 2.
 
-const FRAG = `
+export const FRAG = `
 uniform sampler2D uLamps;
 uniform sampler2D uLabels;
 uniform vec2 uGrid;

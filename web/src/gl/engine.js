@@ -82,6 +82,45 @@ export function createEngine(canvas, { fps = 60, dpr: dprCap = 2 } = {}) {
   }
   const program = (fs) => link(null, fs);
 
+  // Instrument programs, one per fragment source, kept for the life of the
+  // engine: a page switch then never compiles. Linking is never waited on:
+  // the status is asked for only when the screen is drawn, a frame or more
+  // after the source went to the GPU, and with KHR_parallel_shader_compile
+  // not until the driver says it is done (the screen stays dark meanwhile).
+  // Asking straight after linking, as link() does, blocks the main thread
+  // until the GPU process has compiled (~250 ms a page on a slow device).
+  const parallel = gl.getExtension('KHR_parallel_shader_compile');
+  const programs = new Map();
+  let frameNo = 0;
+  let destroyed = false;
+  function instrumentProgram(fsSrc) {
+    let prog = programs.get(fsSrc);
+    if (prog) return prog;
+    const p = gl.createProgram();
+    const f = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(f, fsSrc);
+    gl.compileShader(f);
+    gl.attachShader(p, vs);
+    gl.attachShader(p, f);
+    gl.linkProgram(p);
+    prog = { p, f, src: fsSrc, locs: new Map(), state: 'linking', at: frameNo };
+    programs.set(fsSrc, prog);
+    return prog;
+  }
+  // force: ask now, even if that waits (boot's idle time, see warm())
+  function linked(prog, force = false) {
+    if (prog.state !== 'linking') return prog.state === 'ready';
+    if (!force && (parallel ? !gl.getProgramParameter(prog.p, parallel.COMPLETION_STATUS_KHR) : frameNo === prog.at)) return false;
+    if (!gl.getProgramParameter(prog.p, gl.LINK_STATUS)) {
+      const log = gl.getShaderInfoLog(prog.f) || gl.getProgramInfoLog(prog.p);
+      console.error(`Shader compile failed: ${log}\n` + prog.src.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n'));
+      prog.state = 'failed';
+    } else prog.state = 'ready';
+    gl.deleteShader(prog.f);
+    prog.f = null;
+    return prog.state === 'ready';
+  }
+
   function use(prog, uniforms) {
     gl.useProgram(prog.p);
     let unit = 0;
@@ -189,6 +228,10 @@ export function createEngine(canvas, { fps = 60, dpr: dprCap = 2 } = {}) {
       composite(s, f, x, y, w, h, s.last, s.t.b1);
       return;
     }
+    if (s.prog && !linked(s.prog)) {
+      s.born = f.now; // powers on once it can draw
+      return;
+    }
     if (!s.t || s.t.scene.w !== w || s.t.scene.h !== h) alloc(s, w, h);
     const { crt, t } = s;
     const common = { uRes: [w, h], uTime: f.time, uDpr: dpr };
@@ -246,6 +289,7 @@ export function createEngine(canvas, { fps = 60, dpr: dprCap = 2 } = {}) {
     raf = requestAnimationFrame(loop);
     if (now - last < minFrame - 2) return;
     last = now;
+    frameNo++;
     const dt = Math.min(0.1, (now - prevNow) / 1000);
     prevNow = now;
 
@@ -293,7 +337,7 @@ export function createEngine(canvas, { fps = 60, dpr: dprCap = 2 } = {}) {
       const s = {
         el,
         inst,
-        prog: inst.frag ? program(HEADER + inst.frag) : null,
+        prog: inst.frag ? instrumentProgram(HEADER + inst.frag) : null,
         crt: { ...DEFAULT_CRT, ...inst.crt },
         flip: false,
         t: null,
@@ -305,7 +349,6 @@ export function createEngine(canvas, { fps = 60, dpr: dprCap = 2 } = {}) {
       return () => {
         screens.delete(s);
         if (s.t) Object.values(s.t).forEach(freeTarget);
-        if (s.prog) gl.deleteProgram(s.prog.p);
         inst.dispose?.(gl, s.state);
       };
     },
@@ -313,6 +356,23 @@ export function createEngine(canvas, { fps = 60, dpr: dprCap = 2 } = {}) {
     // engine during a drag, so moving a module costs no instrument updates).
     hold(on) {
       held = !!on;
+    },
+    // Send instrument shaders to the GPU ahead of use (at boot), so even the
+    // first visit to a page finds them compiled. Costs the main thread nothing.
+    // Without KHR_parallel_shader_compile a browser may compile only when the
+    // status is first asked for, so then each is asked for in idle time, one
+    // per idle period: a short wait while the display boots, none on a switch.
+    warm(fragments) {
+      const queue = fragments.map((frag) => instrumentProgram(HEADER + frag));
+      if (parallel) return;
+      const idle = window.requestIdleCallback ?? ((fn) => setTimeout(fn, 50));
+      const step = () => {
+        const prog = queue.shift();
+        if (!prog || destroyed) return;
+        linked(prog, true);
+        idle(step);
+      };
+      idle(step);
     },
     // debug counter: a page switch that leaks shows up as growing numbers here
     stats: () => ({ screens: screens.size, ...live }),
@@ -323,10 +383,13 @@ export function createEngine(canvas, { fps = 60, dpr: dprCap = 2 } = {}) {
       return { frames: n, mean: v.reduce((a, b) => a + b, 0) / Math.max(1, n), p95: v[Math.floor(n * 0.95)] ?? 0 };
     },
     destroy() {
+      destroyed = true;
       cancelAnimationFrame(raf);
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
       screens.clear();
+      for (const prog of programs.values()) gl.deleteProgram(prog.p);
+      programs.clear();
     },
   };
 }

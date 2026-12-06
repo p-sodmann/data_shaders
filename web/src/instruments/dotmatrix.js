@@ -6,7 +6,7 @@ import { FONT, NARROW } from './font5x7.js';
 //
 //   createDotMatrix({ layout(cssW, cssH) -> pitch in css px, draw(api, frame), crt })
 
-const FRAG = `
+export const FRAG = `
 uniform sampler2D uBits;
 uniform vec2 uGrid;
 uniform float uPitch;

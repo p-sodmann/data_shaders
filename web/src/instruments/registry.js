@@ -1,6 +1,7 @@
-import { createTape } from './tape.js';
-import { createMeter } from './meter.js';
-import { createMatrix } from './matrix.js';
+import { createTape, FRAG as tapeFrag } from './tape.js';
+import { FRAG as dotmatrixFrag } from './dotmatrix.js';
+import { createMeter, FRAG as meterFrag } from './meter.js';
+import { createMatrix, FRAG as matrixFrag } from './matrix.js';
 import { createReadout, createLog, createClock, createStatus, createRules, createTrace, createContacts, createOrigins, createRhythms, createLogbook } from './panels.js';
 import { createOrbit } from './orbit.js';
 import { createFleet } from './fleet.js';
@@ -9,13 +10,13 @@ import { createPipeline } from './pipeline.js';
 import { createRadar } from './radar.js';
 import { createGroundTrack } from './groundtrack.js';
 import { createSpectrum } from './spectrum.js';
-import { createWaterfall } from './waterfall.js';
+import { createWaterfall, FRAG as waterfallFrag } from './waterfall.js';
 import { createXYScope } from './xyscope.js';
 import { createCorrelator } from './correlator.js';
-import { createWeekDial } from './weekdial.js';
-import { createHeatmap } from './heatmap.js';
+import { createWeekDial, FRAG as weekdialFrag } from './weekdial.js';
+import { createHeatmap, FRAG as heatmapFrag } from './heatmap.js';
 import { createBudget, createBurnRate } from './budget.js';
-import { createStationBoard } from './board.js';
+import { createStationBoard, FRAG as boardFrag } from './board.js';
 import { createStationRadar } from './stationradar.js';
 import { createStationStrands } from './strands.js';
 import { createContainers, containerMeta } from './containers.js';
@@ -237,3 +238,7 @@ export function resolveOptions(def, options = {}) {
 
 export const panelName = (def, options) => (typeof def.name === 'function' ? def.name(options) : def.name);
 export const panelMeta = (def, args) => (typeof def.meta === 'function' ? def.meta(args) : def.meta);
+
+// Every instrument fragment shader, compiled at boot (engine.warm) so that no
+// page switch waits on the shader compiler.
+export const SHADERS = [tapeFrag, meterFrag, matrixFrag, waterfallFrag, weekdialFrag, heatmapFrag, boardFrag, dotmatrixFrag];

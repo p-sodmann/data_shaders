@@ -103,6 +103,10 @@ if the prod compose tag or this file don't follow it. The format follows
   of it at once, about 0.6 s of blocked rendering on a Raspberry Pi 5, on every visit. The worker
   gets only the seconds that are new since its last run. The waterfall fills in newest row first,
   and without Worker (or if it fails) the analysis runs on the main thread as before.
+- **Page switches no longer wait on the shader compiler.** Instrument shaders are compiled once
+  at boot, in idle time, and kept. Their status is never asked for straight after linking.
+  With `KHR_parallel_shader_compile` a screen stays dark until its shader is ready. Before, every
+  switch compiled the page's shaders again and blocked until they were done.
 - Error Budget panels scale their tank, graduations, and readouts to the glass size; history
   coverage has its own row so it cannot overlap the burn rate or projection.
 

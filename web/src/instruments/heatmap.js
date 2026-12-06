@@ -11,7 +11,7 @@ import { ALMANAC_DAYS } from '../config.js';
 export const HEAT = { L: 0.11, R: 0.885, T: 0.86, B: 0.22, ML: 0.905, MR: 0.975, MT: 0.17, MB: 0.06 };
 export const WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
-const FRAG = `
+export const FRAG = `
 uniform sampler2D uGrid;  // 25 x 8: cells, plus row means (x = 24) and column means (y = 7)
 uniform vec2 uNow;        // current hour, weekday
 const vec4 G = vec4(${HEAT.L}, ${HEAT.B}, ${HEAT.R}, ${HEAT.T});

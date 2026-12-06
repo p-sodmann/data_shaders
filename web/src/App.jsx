@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createEngine } from './gl/engine.js';
-import { HOUSING } from './instruments/registry.js';
+import { HOUSING, SHADERS } from './instruments/registry.js';
 import { EngineContext, Key, Module, Screen } from './ui/device.jsx';
 import { PageView, firstNumbers } from './ui/PageView.jsx';
 import { OverviewView } from './ui/OverviewView.jsx';
@@ -685,6 +685,7 @@ export default function App({ rack, device, view, handle }) {
     let e = null;
     try {
       e = createEngine(canvasRef.current, { fps: device.fps, dpr: device.dpr });
+      e.warm(SHADERS);
       setEngine(e);
       // debug hook: live screens and GPU objects, read by the smoke test's page-switch check
       window.__mars = Object.assign(window.__mars ?? {}, { stats: e.stats, frames: e.frames });

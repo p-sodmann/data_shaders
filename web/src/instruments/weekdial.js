@@ -8,7 +8,7 @@
 export const DIAL = { outer: 0.44, hub: 0.3, days: 7, bins: 288 }; // radii as a fraction of min(w, h)
 const LAT_LO = 5, LAT_HI = 80;
 
-const FRAG = `
+export const FRAG = `
 uniform sampler2D uDays;
 uniform float uNow; // fraction of today elapsed
 const float DAYS = ${DIAL.days}.;

@@ -3,7 +3,7 @@ import { DIGITS } from '../gl/shaders.js';
 // 02 LOAD: a moving-coil meter. The needle is a damped spring, so it swings
 // and settles like a physical instrument; phosphor persistence leaves a trail.
 
-const FRAG = `
+export const FRAG = `
 uniform float uVal, uPeak, uWarnV, uCritV;
 ${DIGITS}
 vec3 sevV(float v){ return v>uCritV ? PH_CRIT : (v>uWarnV ? PH_WARN : PH_OK); }
