@@ -82,7 +82,7 @@ export function EditableDeck({ page, stations, device, named, first, selected, o
           autoSize={false}
           layout={layout}
           gridConfig={{ cols: GRID.cols, rowHeight, margin: box.margin, containerPadding: [0, 0], maxRows: GRID.rows }}
-          dragConfig={{ enabled: true, bounded: true, handle: '.mod-head', threshold: 4 }}
+          dragConfig={{ enabled: true, bounded: true, handle: '.mod-head', cancel: '.mod-help', threshold: 4 }}
           resizeConfig={{ enabled: true, handles: ['se'], handleComponent: notch }}
           dropConfig={{ enabled: true, defaultItem: { w: 2, h: 2 } }}
           onDropDragOver={() => dropSize() ?? false}

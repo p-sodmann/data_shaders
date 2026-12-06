@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { REGISTRY, resolveOptions, panelName, panelMeta } from '../instruments/registry.js';
 import { createTapeLoad } from '../instruments/panels.js';
+import { panelHelp } from '../instruments/help.js';
 import { Module, Screen } from './device.jsx';
 
 // Lays out one page's panels on the 12 × 8 deck grid. Each panel builds its own
@@ -91,7 +92,7 @@ function LoadingPanel({ panel, def, station, named, num, style }) {
   const inst = useMemo(() => createTapeLoad(station), [station]);
   const base = safeName(def, panel.options) ?? panel.type;
   return (
-    <Module num={num} name={named ? `${base} · ${station.name}` : base} meta="Tape load" className="panel" style={style}>
+    <Module num={num} name={named ? `${base} · ${station.name}` : base} meta="Tape load" help={safeHelp(def, panel)} className="panel" style={style}>
       <Screen inst={inst} />
     </Module>
   );
@@ -100,6 +101,14 @@ function LoadingPanel({ panel, def, station, named, num, style }) {
 function safeName(def, options) {
   try {
     return panelName(def, resolveOptions(def, options));
+  } catch {
+    return null;
+  }
+}
+
+function safeHelp(def, panel) {
+  try {
+    return panelHelp(panel.type, resolveOptions(def, panel.options));
   } catch {
     return null;
   }
@@ -134,7 +143,7 @@ function LivePanel({ panel, def, station, named, num, style, generation }) {
   const name = named && station.name ? `${built.name} · ${station.name}` : built.name;
   const Overlay = def.overlay;
   return (
-    <Module num={num} name={name} meta={panelMeta(def, { station, snap, options })} className="panel" style={style}>
+    <Module num={num} name={name} meta={panelMeta(def, { station, snap, options })} help={panelHelp(panel.type, options)} className="panel" style={style}>
       <Screen inst={inst}>{Overlay && <Overlay inst={inst} station={station} snap={snap} options={options} />}</Screen>
     </Module>
   );

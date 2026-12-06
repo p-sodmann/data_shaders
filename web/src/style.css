@@ -210,6 +210,57 @@ body.idle, body.idle * { cursor: none !important; }
   text-overflow: ellipsis;
 }
 
+/* the ? key: a small engraved cap at the end of the header, out of sight when
+   nobody is at the device */
+.mod-help {
+  margin-left: auto;
+  flex: none;
+  align-self: center;
+  width: 1.5em;
+  height: 1.5em;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 99px;
+  background: none;
+  font: 600 calc(var(--u) * 0.78) / 1 var(--sans);
+  letter-spacing: 0;
+  color: var(--ink-faint);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, opacity 0.6s;
+}
+.mod-head .meta + .mod-help { margin-left: 0; }
+.mod-help:hover,
+.mod-help.on { color: var(--ink); border-color: var(--ink-dim); }
+body.idle .mod-help:not(.on) { opacity: 0; }
+
+/* a module with a ? key: the screen and, while open, its instruction card */
+.mod-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.help-card {
+  position: absolute;
+  inset: 0;
+  z-index: 4; /* above the canvas, over the glass */
+  overflow: auto;
+  padding: 1.6vmin 2vmin;
+  border-radius: 1.3vmin;
+  background: linear-gradient(var(--body-hi), var(--body));
+  box-shadow: 0 0 0 1px var(--rule), 0 0.6vmin 1.6vmin rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  font-size: calc(var(--u) * 1.05);
+  line-height: 1.45;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: text;
+}
+.help-card .help-cap {
+  display: block;
+  font-size: calc(var(--u) * 0.72);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.help-card p { margin: 0.3em 0 0.9em; }
+.help-card ul { margin: 0.3em 0 0; padding-left: 1.1em; color: var(--ink-dim); }
+.help-card li + li { margin-top: 0.35em; }
+
 .bezel {
   flex: 1;
   min-height: 0;
