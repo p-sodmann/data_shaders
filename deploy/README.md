@@ -211,7 +211,9 @@ build machine's own platform, since its output doesn't depend on the CPU.
 ### Following main
 
 Every green push to `main` also publishes `mars-web`, `mars-gateway` and `mars-agent` as
-`:edge` and `:sha-<commit>` ([check.yml](../.github/workflows/check.yml), job `edge`). To run a
+`:edge` and `:sha-<commit>` ([check.yml](../.github/workflows/check.yml), job `edge`), each
+only if its folder (or the workflow) changed in that push, so an unchanged image keeps its
+digest and isn't restarted. Running the workflow by hand rebuilds all three. To run a
 host on main, keep the checked-in files as they are and put the image override, plus anything
 else local (reverse-proxy labels, networks), in a `compose.local.yaml` next to each file; git
 ignores it:
