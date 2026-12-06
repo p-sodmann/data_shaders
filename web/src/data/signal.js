@@ -25,6 +25,10 @@ export const SHORT = { step: 4, span: 1800, pmin: 16, pmax: 600, bins: 96, every
 // (three cycles), so it reacts within seconds
 export const LIVE = { span: 600, pmax: 200 };
 export const CURVE_BINS = 40;
+// wall-clock budget per frame for filling in older waterfall rows
+const FILL_MS = 4;
+// the oldest second the analysis reads: the window of the bottom waterfall row
+export const SPAN = (SHORT.rows - 1) * SHORT.every + SHORT.span;
 const NOW_SPAN = 600;
 
 const periodsOf = ({ pmin, pmax, bins }) =>
@@ -213,12 +217,17 @@ function highpass(x, w, min = x.length * 0.5) {
   return ok >= min && ok > 0 ? out : null;
 }
 
+// Callers pass finite values only. A typed array sorts numerically without a
+// comparator, several times faster than Array#sort with one: the waterfall
+// alone takes ~46 000 medians when the page opens.
 function median(arr) {
-  const a = Array.from(arr).sort((p, q) => p - q);
+  const a = Float64Array.from(arr).sort();
   return a.length ? a[a.length >> 1] : NaN;
 }
 
-export function createSignal(store, profile) {
+// fillMs: wall time per update for filling in older waterfall rows (a worker,
+// where nothing waits on it, passes more)
+export function createSignal(store, profile, { fillMs = FILL_MS } = {}) {
   const { thresh } = profile;
   const SIGNALS = store.signals;
   const longP = periodsOf(LONG);
@@ -226,11 +235,12 @@ export function createSignal(store, profile) {
   // t: last update (-1 before the first); searched: the rhythm search has run;
   // ref: the 4 h reference has enough data (half the window)
   const spec = { amp: new Float32Array(LONG.bins), hold: new Float32Array(LONG.bins), live: new Float32Array(LONG.bins).fill(NaN), t: -1, peaks: [], searched: false, ref: false };
-  const fall = { rows: new Uint8Array(SHORT.bins * SHORT.rows), lastRow: -1, liveT: -1, version: 0 };
+  const fall = { rows: new Uint8Array(SHORT.bins * SHORT.rows), lastRow: -1, liveT: -1, filled: 0, version: 0 };
   const curve = { med: new Float32Array(CURVE_BINS).fill(NaN), hi: new Float32Array(CURVE_BINS).fill(NaN), knee: null, t: -1, cloud: [] };
   const corr = { now: null, base: null, t: -1, tBase: -1 };
   let historyVersion = store.historyVersion ?? 0;
   let wallLong = -Infinity, wallCorr = -Infinity, wallRhythm = -Infinity, tRhythm = -Infinity;
+  let series = null; // the binned latency of the last spectrum, for the rhythm search
 
   function updateSpectrum(now) {
     const n = LONG.span / LONG.step;
@@ -430,7 +440,7 @@ export function createSignal(store, profile) {
     return out.sort((a, b) => b.sig - a.sig);
   }
 
-  function waterfallRow(tEnd, replaceTop = false) {
+  function waterfallRow(tEnd) {
     const n = SHORT.span / SHORT.step;
     const prep = prepare(binned(store, LAT, tEnd - SHORT.span, n, SHORT.step));
     const row = new Uint8Array(SHORT.bins);
@@ -445,30 +455,49 @@ export function createSignal(store, profile) {
         row[b] = Math.round(Math.max(0, Math.min(1, v)) * 255);
       }
     }
-    // newest row first
-    if (!replaceTop) fall.rows.copyWithin(SHORT.bins, 0, SHORT.bins * (SHORT.rows - 1));
-    fall.rows.set(row, 0);
+    return row;
+  }
+
+  // newest row first: push shifts every row down one
+  function setRow(k, row) {
+    fall.rows.set(row, k * SHORT.bins);
     fall.version++;
+  }
+  function pushRow(row) {
+    fall.rows.copyWithin(SHORT.bins, 0, SHORT.bins * (SHORT.rows - 1));
+    fall.filled = Math.min(SHORT.rows, fall.filled + 1);
+    setRow(0, row);
   }
 
   // Row 0 is live (the window ending now); row k >= 1 is the window that
   // ended at lastRow - (k - 1) * every. At each boundary the live row is
-  // finalised and a fresh live row is pushed on top.
+  // finalised and a fresh live row is pushed on top. Rows from `filled` down
+  // are not computed yet: a fresh table (page opened, history restored)
+  // starts with the live rows and fills the rest a few milliseconds per
+  // frame, newest first, instead of 480 rows in one frame (~0.6 s on a Pi 5).
   function updateWaterfall(now) {
     const last = Math.floor(now / SHORT.every) * SHORT.every;
     if (last > fall.lastRow) {
-      let from = fall.lastRow < 0 ? last - (SHORT.rows - 2) * SHORT.every : fall.lastRow + SHORT.every;
-      from = Math.max(from, last - (SHORT.rows - 2) * SHORT.every);
-      for (let t = from; t <= last; t += SHORT.every) {
-        if (fall.lastRow >= 0 && t === from) waterfallRow(t, true);
-        else waterfallRow(t);
+      if (fall.lastRow < 0 || last - fall.lastRow > (SHORT.rows - 2) * SHORT.every) {
+        fall.rows.fill(0);
+        setRow(0, waterfallRow(now));
+        setRow(1, waterfallRow(last));
+        fall.filled = 2;
+      } else {
+        setRow(0, waterfallRow(fall.lastRow + SHORT.every));
+        for (let t = fall.lastRow + 2 * SHORT.every; t <= last; t += SHORT.every) pushRow(waterfallRow(t));
+        pushRow(waterfallRow(now));
       }
-      waterfallRow(now);
       fall.lastRow = last;
       fall.liveT = now;
     } else if (now - fall.liveT >= 5) {
-      waterfallRow(now, true);
+      setRow(0, waterfallRow(now));
       fall.liveT = now;
+    }
+    const until = performance.now() + fillMs;
+    for (let n = 0; fall.filled < SHORT.rows && (n < 4 || performance.now() < until); n++) {
+      const k = fall.filled++;
+      setRow(k, waterfallRow(fall.lastRow - (k - 1) * SHORT.every));
     }
   }
 
@@ -566,23 +595,24 @@ export function createSignal(store, profile) {
         historyVersion = store.historyVersion ?? 0;
         spec.t = curve.t = corr.t = corr.tBase = fall.lastRow = fall.liveT = -1;
         tRhythm = -Infinity;
+        series = null;
         spec.hold.fill(0);
       }
       const now = store.latest?.t;
       if (now == null) return;
       if (spec.t < 0 || (now - spec.t >= 5 && wall - wallLong >= 1000)) {
         wallLong = wall;
-        const series = updateSpectrum(now);
-        // the rhythm search is the expensive part: once a minute of data, at most every 8 s
-        if (series && (tRhythm < 0 || (now - tRhythm >= 60 && wall - wallRhythm >= 8000))) {
-          spec.peaks = findAllRhythms(series.x, series.t0, now);
-          spec.searched = true;
-          tRhythm = now;
-          wallRhythm = wall;
-        }
+        series = { ...updateSpectrum(now), now };
         updateCurve(now);
+      } else if (series && (tRhythm < 0 || (series.now - tRhythm >= 60 && wall - wallRhythm >= 8000))) {
+        // the rhythm search is the expensive part: once a minute of data, at
+        // most every 8 s, and never in the same frame as the spectrum
+        spec.peaks = findAllRhythms(series.x, series.t0, series.now);
+        spec.searched = true;
+        tRhythm = series.now;
+        wallRhythm = wall;
       }
-      if (now - fall.lastRow >= SHORT.every || now - fall.liveT >= 5) updateWaterfall(now);
+      if (now - fall.lastRow >= SHORT.every || now - fall.liveT >= 5 || fall.filled < SHORT.rows) updateWaterfall(now);
       if (corr.t < 0 || (now - corr.t >= 2 && wall - wallCorr >= 500)) {
         wallCorr = wall;
         updateCorr(now);

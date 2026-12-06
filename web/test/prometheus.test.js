@@ -554,7 +554,8 @@ describe('signal analyser on a short history', () => {
     }
     store.ingest(samples);
     const signal = createSignal(store, profile);
-    signal.update(0);
+    signal.update(0); // spectrum
+    signal.update(16); // the rhythm search, a frame later
     vi.useRealTimers();
     expect(signal.spec.ref).toBe(false);
     expect(signal.spec.searched).toBe(true);

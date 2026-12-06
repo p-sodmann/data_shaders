@@ -98,6 +98,11 @@ if the prod compose tag or this file don't follow it. The format follows
 
 ### Fixed
 
+- **The Signal page no longer stalls when it opens.** Its analysis (spectrum, rhythm search,
+  waterfall, operating curve, correlations) runs in a Web Worker. Before, the first frame did all
+  of it at once, about 0.6 s of blocked rendering on a Raspberry Pi 5, on every visit. The worker
+  gets only the seconds that are new since its last run. The waterfall fills in newest row first,
+  and without Worker (or if it fails) the analysis runs on the main thread as before.
 - Error Budget panels scale their tank, graduations, and readouts to the glass size; history
   coverage has its own row so it cannot overlap the burn rate or projection.
 

@@ -3,7 +3,7 @@ import { createSimulatedSource, createHistorySynth } from '../data/simulator.js'
 import { createAlmanac } from '../data/almanac.js';
 import { createPollingSource } from '../data/polling.js';
 import { createTelemetry } from '../data/telemetry.js';
-import { createSignal } from '../data/signal.js';
+import { createSignalClient } from '../data/signal-remote.js';
 import { createPromClient } from '../data/prometheus/client.js';
 import { discover, defaultSlo } from '../data/prometheus/discover.js';
 import { createPrometheusSource } from '../data/prometheus/source.js';
@@ -62,6 +62,11 @@ export function createStation(def, ctx = {}) {
   // what the current generation is built of
   let profile, source, store;
   let signal = null;
+  // the analyser may hold a worker (signal-remote.js)
+  const dropSignal = () => {
+    signal?.dispose?.();
+    signal = null;
+  };
   let signalRefs = 0;
   let dropTimer = null;
   let started = false;
@@ -160,7 +165,7 @@ export function createStation(def, ctx = {}) {
       build(found);
       // the C&W panel keeps showing that the tables overflowed once (ADR-0007)
       store.rebuilds = rebuilds;
-      signal = null;
+      dropSignal();
       setStatus({ generation: status.generation + 1, problem: null });
     }
 
@@ -266,7 +271,7 @@ export function createStation(def, ctx = {}) {
     },
     almanac,
     get signal() {
-      if (!signal) signal = createSignal(store, profile);
+      if (!signal) signal = createSignalClient(store, profile);
       return signal;
     },
     get signalRefs() {
@@ -282,7 +287,7 @@ export function createStation(def, ctx = {}) {
         held = false;
         if (--signalRefs === 0) {
           dropTimer = setTimeout(() => {
-            if (signalRefs === 0) signal = null;
+            if (signalRefs === 0) dropSignal();
           }, 0);
         }
       };
@@ -299,7 +304,7 @@ export function createStation(def, ctx = {}) {
       store.retune(profile);
       source.retune?.(profile);
       almanac.retune(profile);
-      signal = null;
+      dropSignal();
       setStatus({ generation: status.generation + 1 });
     },
 
@@ -325,7 +330,7 @@ export function createStation(def, ctx = {}) {
       source.stop();
       almanac.dispose();
       clearTimeout(dropTimer);
-      signal = null;
+      dropSignal();
     },
   };
 }

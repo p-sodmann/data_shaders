@@ -31,7 +31,8 @@ const batch = (t) => t % 300 < 20; // a 20 s job every 5 minutes
 
 function rhythms(gen, span) {
   const signal = createSignal(fakeStore(gen, span), profile);
-  signal.update(0);
+  signal.update(0); // spectrum
+  signal.update(16); // the rhythm search, a frame later
   return signal.spec.peaks;
 }
 
@@ -108,4 +109,14 @@ it('rebuilds cached historical analysis when missed samples are restored', () =>
   signal.update(1);
   expect(signal.curve.cloud.length).toBeGreaterThan(0);
   expect(signal.fall.rows.some((v) => v > 0)).toBe(true);
+});
+
+it('fills the waterfall over several frames, live rows first', async () => {
+  const { SHORT } = await import('../src/data/signal.js');
+  const signal = createSignal(fakeStore((k, t) => (k === 0 ? 12 + 4 * Math.sin(t / 30) : k === 2 ? 100 : 0.2)), profile);
+  signal.update(0);
+  expect(signal.fall.filled).toBeGreaterThanOrEqual(2);
+  expect(signal.fall.rows.subarray(0, SHORT.bins).some((v) => v > 0)).toBe(true);
+  for (let f = 1; f < 1000 && signal.fall.filled < SHORT.rows; f++) signal.update(f * 16);
+  expect(signal.fall.filled).toBe(SHORT.rows);
 });
