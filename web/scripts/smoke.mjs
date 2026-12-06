@@ -553,7 +553,13 @@ async function checkSystems(browser) {
   await page.keyboard.press('o');
   await page.waitForTimeout(1000);
   expect((await text(page, '.systile')).length === 2, 'O did not end on the overview');
-  const after = await stats();
+  // the overview's tiles rebuild their screens as they come back; give them the settle time the
+  // first count had (a slow CI runner needs more than a second). A leak never comes back down.
+  let after = await stats();
+  for (let t = 0; t < SETTLE_MS && JSON.stringify(after) !== JSON.stringify(before); t += 250) {
+    await page.waitForTimeout(250);
+    after = await stats();
+  }
   for (const k of Object.keys(before ?? {})) {
     if (after[k] !== before[k]) errors.push(`${k}: ${before[k]} on the overview before, ${after[k]} after switching systems`);
   }
