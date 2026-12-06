@@ -689,6 +689,16 @@ async function checkServerSystems(browser) {
   const after = await panel.screenshot();
   expect(!before.equals(after), 'the containers list did not scroll');
   await page.screenshot({ path: join(SNAPSHOTS, 'server-docker-scrolled.png') });
+  // the mouse wheel takes over the list and pages the event log back
+  await panel.hover();
+  await page.mouse.wheel(0, 2000);
+  const log = page.locator('.panel', { has: page.locator('.mod-head .name', { hasText: 'Event log' }) }).first();
+  await log.hover();
+  await page.mouse.wheel(0, -120);
+  await page.waitForTimeout(1200);
+  const scrollY = await page.evaluate(() => [window.scrollY, document.scrollingElement.scrollTop]);
+  expect(scrollY.every((v) => v === 0), `the wheel scrolled the page: ${scrollY}`);
+  await page.screenshot({ path: join(SNAPSHOTS, 'server-docker-wheel.png') });
 
   await page.keyboard.press('1');
   await page.waitForTimeout(300);
@@ -798,7 +808,7 @@ async function main() {
       console.log('✗ server systems');
       for (const e of server) console.log(`    ${e}`);
     } else {
-      console.log('✓ server systems  empty server offers Add system and the import; Linux host with key; preset pages after the overview; Docker page, scrolling; rename from another display → snapshots/server-*.png');
+      console.log('✓ server systems  empty server offers Add system and the import; Linux host with key; preset pages after the overview; Docker page, scrolling, mouse wheel; rename from another display → snapshots/server-*.png');
     }
     checks++;
     const systems = await checkSystems(browser);

@@ -94,6 +94,20 @@ export function scrollOffset(t, stops, period, { holdTop, holdHead, speed } = SC
   return 0;
 }
 
+// When, within the cycle, the hold at stops[i] begins: the auto scroll resumes
+// there after the wheel let go, so it carries on from where the reader left it.
+export function stopTime(i, stops, period, { holdTop, holdHead, speed } = SCROLL, reduced = false) {
+  let t = 0;
+  for (let k = 0; k < i && k < stops.length; k++) {
+    t += k === 0 ? holdTop : holdHead;
+    t += reduced ? 0 : ((stops[k + 1] ?? period) - stops[k]) / speed;
+  }
+  return t;
+}
+
+// The wheel takes over from the auto scroll, and hands back after this long idle.
+export const WHEEL_IDLE_MS = 20000;
+
 const MAX_FIT = 18; // lines kept readable; more than this scroll
 const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
@@ -101,6 +115,9 @@ export function createContainers(station, options = {}) {
   const { store } = station;
   const group = options.group !== 'flat';
   let cachedFor, lines = [], stops = [0];
+  // wheel: lines waiting to be applied, the manual offset (null: auto), when the wheel
+  // last moved, the auto scroll's time base, and the offset on screen (eased)
+  let queued = 0, target = null, wheelAt = -Infinity, shift = 0, shown = null;
   const linesOf = (list) => {
     if (list !== cachedFor) {
       cachedFor = list;
@@ -137,7 +154,7 @@ export function createContainers(station, options = {}) {
 
   const HEADER = [['', 4], ['CONTAINER', 4], ['UP', 4], ['RST', 4], ['CPU', 4], ['MEM', 4], ['V', 4]];
 
-  return createDotMatrix({
+  const inst = createDotMatrix({
     // readable text: fit the width, and the height only up to MAX_FIT lines
     layout: (w, h) => {
       const n = Math.max(8, Math.min(MAX_FIT, linesOf(store.containers).length + 1));
@@ -155,6 +172,8 @@ export function createContainers(station, options = {}) {
         const y0 = Math.max(0, Math.floor((api.h - ((all.length + 1) * 8 - 1)) / 2));
         row(api, y0, HEADER);
         all.forEach((ln, i) => drawLine(api, y0 + (i + 1) * 8, ln));
+        queued = 0;
+        target = shown = null;
         return;
       }
       const top = 1;
@@ -162,7 +181,24 @@ export function createContainers(station, options = {}) {
       const bodyTop = top + 8;
       const view = api.h - bodyTop;
       const period = content + 8; // one line for the end mark
-      const o = Math.round(scrollOffset(f.now, stops, period, SCROLL, reducedMotion()));
+      const reduced = reducedMotion();
+      const maxO = Math.max(0, period - view); // the end mark at the bottom
+      if (queued) {
+        const from = target ?? shown ?? scrollOffset(f.now - shift, stops, period, SCROLL, reduced);
+        target = clamp(Math.min(from, maxO) + queued * 8, 0, maxO);
+        queued = 0;
+      }
+      if (target != null && f.now - wheelAt > WHEEL_IDLE_MS) {
+        // hand back: the auto scroll goes on from the project the reader stopped in
+        let i = 0;
+        while (i + 1 < stops.length && stops[i + 1] <= target + 4) i++;
+        shift = f.now - stopTime(i, stops, period, SCROLL, reduced);
+        target = null;
+      }
+      const goal = target ?? scrollOffset(f.now - shift, stops, period, SCROLL, reduced);
+      if (shown == null || reduced || Math.abs(goal - shown) > period / 2) shown = goal; // a wrap of the loop is seamless
+      else shown += (goal - shown) * Math.min(1, (f.dt ?? 1 / 60) * 10);
+      const o = Math.round(shown);
       api.clip(bodyTop, api.h);
       for (const k of [0, 1]) {
         const base = bodyTop - o + k * period;
@@ -180,9 +216,15 @@ export function createContainers(station, options = {}) {
       const thumb = Math.max(3, Math.round((view * view) / period));
       const at = bodyTop + Math.round((o / period) * view);
       for (let y = bodyTop; y < api.h; y += 2) api.dot(x, y, 6);
-      for (let y = at; y < at + thumb; y++) api.dot(x, bodyTop + ((y - bodyTop) % view), 4);
+      for (let y = at; y < at + thumb; y++) api.dot(x, bodyTop + ((y - bodyTop) % view), target != null ? 1 : 4); // lit while the wheel holds it
     },
   });
+  // the mouse wheel (ui/device.jsx Screen): lines, + = down
+  inst.scroll = (n, now = performance.now()) => {
+    queued += n;
+    wheelAt = now;
+  };
+  return inst;
 }
 
 function row(api, y, cells) {

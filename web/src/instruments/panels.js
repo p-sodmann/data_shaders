@@ -38,31 +38,63 @@ export function createReadout(station, options = {}) {
 
 // Teletype event log: newest at the bottom, typed out one character at a time.
 const TYPE_MS = 24;
+// a log scrolled back with the wheel returns to live after this long idle
+export const LOG_IDLE_MS = 30000;
 const LEVEL_COLOR = [1, 2, 3];
 // Built on a station, or on the device (a panel bound to '*'), in which case it
 // merges every station's events and prefixes each line with the station name.
 export function createLog(target, options = {}) {
   const events = target.stations ? mergedEvents(target) : () => target.store.events;
-  return createDotMatrix({
+  // the wheel pages back through the history; `anchor` is the event on the bottom
+  // line while scrolled back (null: live), found again by content as events arrive
+  let anchor = null, acc = 0, pending = 0, wheelAt = -Infinity;
+  const same = (a) => (e) => e.t === a.t && e.text === a.text && e.from === a.from;
+  const lineOf = (e, cols) => `${hms(e.t)} ${e.from ? `${e.from} ` : ''}${e.text}`.slice(0, cols);
+  const inst = createDotMatrix({
     crt: { decay: 0.78 },
     layout: (w, h) => clamp(h / 57, 2.2, 3.6),
     draw(api, f) {
       const lines = Math.max(1, Math.floor((api.h + 1) / 8));
       const cols = Math.max(1, Math.floor((api.w - 1) / 6));
+      const y0 = Math.max(0, Math.floor((api.h - (lines * 8 - 1)) / 2));
+      if (anchor && f.now - wheelAt > LOG_IDLE_MS) anchor = null; // back to live
+      if (anchor || pending < 0) {
+        const all = events();
+        const room = Math.max(1, lines - 1); // the bottom line says how far back
+        let idx = anchor ? all.findLastIndex(same(anchor)) : all.length - 1;
+        if (idx < 0) idx = 0; // its event rotated out: the oldest kept
+        idx = clamp(idx + pending, Math.min(room - 1, all.length - 1), all.length - 1);
+        pending = 0;
+        if (idx >= all.length - 1 || all.length <= room) anchor = null;
+        else {
+          anchor = all[idx];
+          const page = all.slice(Math.max(0, idx - room + 1), idx + 1);
+          page.forEach((e, i) => {
+            const line = lineOf(e, cols);
+            const dim = e.from ? 9 + e.from.length : 8;
+            let x = 1;
+            for (let c = 0; c < line.length; c++) x = api.text(x, y0 + i * 8, line[c], c < dim ? 4 : LEVEL_COLOR[e.level]);
+          });
+          const newer = all.length - 1 - idx;
+          api.text(1, y0 + room * 8, `▼ ${newer} NEWER`, 2);
+          return;
+        }
+      }
+      pending = 0;
       // events arriving together are typed one after another
       const recent = events().slice(-(lines + 12));
       let prevEnd = -Infinity;
       const shown = [];
       for (const e of recent) {
-        const line = `${hms(e.t)} ${e.from ? `${e.from} ` : ''}${e.text}`.slice(0, cols);
+        const line = lineOf(e, cols);
         const start = Math.max(e.wall, prevEnd);
         prevEnd = start + line.length * TYPE_MS;
         if (start <= f.now) shown.push({ e, line, n: Math.min(line.length, Math.floor((f.now - start) / TYPE_MS)) });
       }
       const visible = shown.slice(-lines);
-      const y0 = Math.max(0, Math.floor((api.h - (lines * 8 - 1)) / 2)) + (lines - visible.length) * 8;
+      const yv = y0 + (lines - visible.length) * 8;
       visible.forEach(({ e, line, n }, i) => {
-        const y = y0 + i * 8;
+        const y = yv + i * 8;
         let x = 1;
         const dim = e.from ? 9 + e.from.length : 8; // time and station name
         for (let c = 0; c < n; c++) x = api.text(x, y, line[c], c < dim ? 4 : LEVEL_COLOR[e.level]);
@@ -71,6 +103,15 @@ export function createLog(target, options = {}) {
       });
     },
   });
+  // the mouse wheel: whole lines, + = newer
+  inst.scroll = (n, now = performance.now()) => {
+    acc += n;
+    const whole = Math.trunc(acc);
+    acc -= whole;
+    pending += whole;
+    wheelAt = now;
+  };
+  return inst;
 }
 
 // Every station's events in arrival order, as one list, with the device's own
@@ -391,9 +432,11 @@ export function createLogbook(station, options = {}) {
   const COLS = [0, 7, 13, 19, 25, 32];
   const dur = (min) => (min >= 60 ? `${Math.floor(min / 60)}H${String(Math.round(min % 60)).padStart(2, '0')}` : `${Math.round(min)}M`);
   const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-  return createDotMatrix({
+  // the wheel scrolls down the incident list (newest first); back to the top when idle
+  let first = 0, acc = 0, wheelAt = -Infinity;
+  const inst = createDotMatrix({
     layout: (w, h) => clamp(Math.min(h / (8 * 8 + 5), w / (46 * 6 + 10)), 1.6, 4),
-    draw(api) {
+    draw(api, f) {
       const a = almanac.analyse();
       if (a.end < 0) return;
       const lines = Math.max(2, Math.floor((api.h - 3) / 8));
@@ -410,8 +453,11 @@ export function createLogbook(station, options = {}) {
       }
       row(api, y0 + 8, [['DAY', 4], ['START', 4], ['DUR', 4], ['PEAK', 4], ['ERR', 4], ['BUDGET', 4]], COLS, 4);
       if (!a.incidents.length) api.text(4, y0 + 16, 'NO INCIDENTS RECORDED', 4);
-      a.incidents.slice(0, lines - 2).forEach((inc, i) => {
-        const y = y0 + (i + 2) * 8;
+      if (f.now - wheelAt > LOG_IDLE_MS) first = 0;
+      first = clamp(first, 0, Math.max(0, a.incidents.length - (lines - 2)));
+      a.incidents.slice(first, first + lines - 2).forEach((inc, j) => {
+        const i = first + j;
+        const y = y0 + (j + 2) * 8;
         const d = new Date(inc.start * 60000);
         const open = i === 0 && st.open;
         const big = inc.cost >= 0.01;
@@ -432,6 +478,14 @@ export function createLogbook(station, options = {}) {
       });
     },
   });
+  inst.scroll = (n, now = performance.now()) => {
+    acc += n;
+    const whole = Math.trunc(acc);
+    acc -= whole;
+    first += whole;
+    wheelAt = now;
+  };
+  return inst;
 }
 
 // The power-on state of a station's screens while its tape loads (a backfill

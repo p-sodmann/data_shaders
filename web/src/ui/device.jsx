@@ -7,10 +7,36 @@ import React, { createContext, useContext, useEffect, useRef } from 'react';
 
 export const EngineContext = createContext(null);
 
+// A wheel event in lines of text: pixel deltas (trackpads, most mice) count 40 px
+// a line, so a trackpad scrolls smoothly in fractions of a line.
+export function wheelLines(e, pageHeight = 400) {
+  const d = e.deltaY;
+  if (e.deltaMode === 1) return d;
+  if (e.deltaMode === 2) return d * Math.max(1, pageHeight / 40);
+  return d / 40;
+}
+
 export function Screen({ inst, children }) {
   const engine = useContext(EngineContext);
   const ref = useRef(null);
   useEffect(() => (engine ? engine.add(ref.current, inst) : undefined), [engine, inst]);
+  // the mouse wheel scrolls instruments that offer it (inst.scroll(lines), + = down)
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof inst?.scroll !== 'function') return undefined;
+    const onWheel = (e) => {
+      const lines = wheelLines(e, el.clientHeight);
+      if (!lines) return;
+      e.preventDefault(); // the instrument scrolls, not the page
+      inst.scroll(lines);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.classList.add('scrolls');
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.classList.remove('scrolls');
+    };
+  }, [inst]);
   return (
     <div className="bezel">
       <div className="glass" ref={ref}>
