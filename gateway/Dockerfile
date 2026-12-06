@@ -1,6 +1,6 @@
 # mars-gateway: takes pushes from mars-agent and mars-probe for Prometheus (README.md, ADR-0010).
 #   docker build -t mars-gateway gateway
-FROM python:3.12-alpine
+FROM python:3.15-alpine
 
 COPY pyproject.toml README.md LICENSE /src/
 COPY src /src/src

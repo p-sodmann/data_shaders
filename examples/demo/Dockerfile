@@ -2,9 +2,9 @@
 #   docker build -f examples/demo/Dockerfile -t mars-demo .
 # Default command: one station on :8000 (set MARS_STATION). Same image for the loadgen:
 #   docker run -e LOADGEN_TARGETS=http://demo-api:8000 mars-demo python -m demo.loadgen
-FROM python:3.12-slim
+FROM python:3.15-slim
 
-COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
 
 # Bytecode compiled at build time (faster start), copied rather than hard-linked out of uv's
 # cache, and only the image's own Python.
