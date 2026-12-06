@@ -210,28 +210,39 @@ body.idle, body.idle * { cursor: none !important; }
   text-overflow: ellipsis;
 }
 
-/* the ? key: a small engraved cap at the end of the header, out of sight when
-   nobody is at the device */
+/* the ? key: a small engraved cap at the end of the header, shown only while
+   the pointer is over the module (always on a touch screen, which can't
+   hover). It sits over the end of the caption, on a patch of housing, so
+   showing it doesn't reflow the header. */
+.mod-head { position: relative; }
 .mod-help {
-  margin-left: auto;
-  flex: none;
-  align-self: center;
+  position: absolute;
+  right: 0;
+  top: 50%;
+  translate: 0 -50%;
   width: 1.5em;
   height: 1.5em;
   padding: 0;
   border: 1px solid var(--rule);
   border-radius: 99px;
-  background: none;
+  background: var(--body);
+  box-shadow: -0.8em 0 0.5em var(--body); /* fades the caption out under it */
   font: 600 calc(var(--u) * 0.78) / 1 var(--sans);
   letter-spacing: 0;
   color: var(--ink-faint);
   cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, opacity 0.6s;
+  opacity: 0;
+  pointer-events: none;
+  transition: color 0.15s, border-color 0.15s, opacity 0.2s;
 }
-.mod-head .meta + .mod-help { margin-left: 0; }
+.mod:hover .mod-help,
+.mod-help.on { opacity: 1; pointer-events: auto; }
 .mod-help:hover,
 .mod-help.on { color: var(--ink); border-color: var(--ink-dim); }
 body.idle .mod-help:not(.on) { opacity: 0; }
+@media (hover: none) {
+  .mod-help { opacity: 1; pointer-events: auto; }
+}
 
 /* a module with a ? key: the screen and, while open, its instruction card */
 .mod-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
